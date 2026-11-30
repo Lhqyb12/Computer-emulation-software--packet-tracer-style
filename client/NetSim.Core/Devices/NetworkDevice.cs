@@ -53,6 +53,31 @@ public abstract class NetworkDevice
     // The ports, read-only: outside code can look at them and loop over them, but not change the list
     public IReadOnlyCollection<NetworkInterface> Interfaces => _interfaces.AsReadOnly();
 
+
+    // ----- What each kind of device is and can do (step 12 - polymorphism) -----
+
+    // Purpose:       A short sentence that says what this kind of device does in a network (shown in the Device Properties panel).
+    // Precondition:  receives nothing.
+    // Postcondition: returns the sentence, e.g. "Connects devices inside one local network..." for a switch.
+    // "abstract" = NetworkDevice gives NO answer here - it only says "every device MUST have one". Each real kind
+    // (Pc, Laptop, Server, Router, Switch) writes its own answer with "override"; if one of them forgets, the build fails.
+    // This is POLYMORPHISM: the panel asks any device "device.RoleDescription" without checking which kind it is,
+    // and each kind answers in its own way
+    public abstract string RoleDescription { get; }
+
+    // Purpose:       Says whether this kind of device's ports can have IPv4 addresses.
+    // Precondition:  receives nothing.
+    // Postcondition: returns true for most devices; Switch overrides it to false (it passes frames by MAC address only).
+    // "virtual" = NetworkDevice DOES give an answer (true), and a kind that is different MAY replace it with "override".
+    // The difference from "abstract": here a default answer exists, so replacing it is optional (only Switch does)
+    public virtual bool CanHaveIPv4Address => true;
+
+    // Purpose:       Says whether this kind of device uses a default gateway.
+    // Precondition:  receives nothing.
+    // Postcondition: returns false here; EndDevice (PC, laptop, server) overrides it to true. A router does not need one
+    //                - it IS the gateway of the others - and a switch has no addresses at all.
+    public virtual bool UsesDefaultGateway => false;
+
     // Purpose: Changes the device name.
     // Input:   name - the new name.
     // Output:  nothing. Throws DomainException when the name is empty.

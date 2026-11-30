@@ -22,4 +22,12 @@ public abstract class EndDevice : NetworkDevice
         : base(id, name, deviceType)
     {
     }
+
+
+    // Purpose:       Says that end devices (PC, laptop, server) use a default gateway (step 12).
+    // Precondition:  receives nothing.
+    // Postcondition: returns true - an end device sends everything that is not in its own network to its gateway (the router).
+    // "override" = replaces NetworkDevice's answer (false). "sealed" = Pc, Laptop and Server may NOT change it again -
+    // every end device uses a gateway, so the answer is decided once, here, for all three
+    public sealed override bool UsesDefaultGateway => true;
 }

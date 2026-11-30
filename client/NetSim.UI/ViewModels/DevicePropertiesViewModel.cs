@@ -44,6 +44,14 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
     [ObservableProperty]
     private string _deviceTypeText = string.Empty;
 
+    // Step 12: what the device does in a network - its own answer to NetworkDevice.RoleDescription (shown under its kind)
+    [ObservableProperty]
+    private string _deviceRoleText = string.Empty;
+
+    // Step 12: one line that sums up the device's ports, e.g. "8 ports · 2 up · 5 down · 1 off · 6 free" (above the port cards)
+    [ObservableProperty]
+    private string _portSummaryText = string.Empty;
+
     // Why the new name was refused (e.g. "A device named 'PC0' already exists."), or null when there is no problem
     [ObservableProperty]
     private string? _nameError;
@@ -135,10 +143,11 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         _device = device;                                                         // remember which device is shown
         DeviceName = device.Name;                                                 // its name, into the name box
         DeviceTypeText = DeviceTypeRegistry.Get(device.DeviceType).DisplayName;   // its kind's screen name (step 1's registry), e.g. "PC"
+        DeviceRoleText = device.RoleDescription;                                  // step 12: the device answers for itself (polymorphism)
         NameError = null;                                                         // no old error from another device
         PortError = null;                                                         // step 11: nor an old port error
-        CanConfigureIPv4 = device is not Switch;                                  // step 10: a switch has no IP addresses
-        UsesDefaultGateway = device is EndDevice;                                 // step 10: only PC / laptop / server use a gateway
+        CanConfigureIPv4 = device.CanHaveIPv4Address;                             // step 12: the device answers (Switch says false)
+        UsesDefaultGateway = device.UsesDefaultGateway;                           // step 12: the device answers (EndDevice says true)
         LoadInterfaces();                                                         // build its port lines
         IsOpen = true;                                                            // show the panel
     }
@@ -361,6 +370,9 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
 
         _isReloading = false;   // the reload is over
 
+        // Step 12: sum up the ports again - this runs on every reload (open, cable added / removed, port on / off...)
+        PortSummaryText = BuildPortSummary();
+
         // A DIFFERENT port is picked now (another device was opened, or the panel was closed) - show its values.
         // The SAME port -> leave the boxes alone, so what the user typed is not lost
         if (SelectedPort?.Interface != previousPort)
@@ -368,7 +380,34 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
             FillIPv4Inputs();
         }
     }
+    // Purpose:       Step 12 - builds the one-line summary of the shown device's ports.
+    // Precondition:  receives nothing (uses the shown device).
+    // Postcondition: returns e.g. "8 ports · 2 up · 5 down · 1 off · 6 free", or "" when no device is shown.
+    //                up = working; off = turned off by the user; down = on but not working (no cable / wrong cable);
+    //                free = no cable plugged in. up + down + off = all the ports.
+    private string BuildPortSummary()
+    {
+        // No device shown - nothing to sum up
+        if (_device is null)
+        {
+            return string.Empty;
+        }
 
+        var ports = _device.Interfaces;                    // the device's real ports (not the lines - the lines are only text)
+
+        var total = ports.Count;                           // how many ports it has
+        var up = ports.Count(p => p.IsOperational);        // Count(test) = how many pass the test: working ones
+        var off = ports.Count(p => !p.IsEnabled);          // turned off by the user
+        var down = total - up - off;                       // the rest: on, but not working (a working port is always on)
+        var free = ports.Count(p => !p.IsConnected);       // no cable in them
+
+        // "port" for one, "ports" for more. "a == 1 ? b : c" = if a is 1 then b, otherwise c
+        var portWord = total == 1 ? "port" : "ports";
+
+        // Put it all in one line. "$" puts the values inside {...} into the text; "·" separates the parts
+        return $"{total} {portWord} · {up} up · {down} down · {off} off · {free} free";
+    }
+    
     // Purpose:       Fills the three IP boxes with the picked port's current values, and clears the IP error.
     // Precondition:  receives nothing (uses SelectedPort).
     // Postcondition: returns nothing - the boxes hold the port's address, mask and gateway as text ("" for each one it

@@ -24,6 +24,9 @@
           <TextBlock Text="{Binding DeviceName}" Classes="H2" TextWrapping="Wrap" />
           <!-- The device's kind under it, e.g. "Router" -->
           <TextBlock Text="{Binding DeviceTypeText}" Classes="BodySecondary" />
+          <!-- Step 12: what the device does in a network - the device's own answer to RoleDescription (polymorphism).
+               Caption = small grey text; TextWrapping="Wrap" = a long sentence breaks into several lines -->
+          <TextBlock Text="{Binding DeviceRoleText}" Classes="Caption" TextWrapping="Wrap" Margin="0,4,0,0" />
         </StackPanel>
         <!-- The X button: runs CloseCommand in the view model (CommunityToolkit made it from the Close() method) -->
         <Button Grid.Column="1" Classes="Icon" VerticalAlignment="Top" Command="{Binding CloseCommand}" ToolTip.Tip="Close">
@@ -116,6 +119,9 @@
 
           <!-- ===== Section: PORTS - one card per port ===== -->
           <TextBlock Text="PORTS" Classes="Label" />
+
+          <!-- Step 12: one line that sums up the ports, e.g. "8 ports · 2 up · 5 down · 1 off · 6 free" (PortSummaryText) -->
+          <TextBlock Text="{Binding PortSummaryText}" Classes="Caption" TextWrapping="Wrap" />
 
 
           <!-- Step 11: why turning a port on / off was refused - the red box, visible only while PortError has text

@@ -22,4 +22,13 @@ public class Router : NetworkDevice
         : base(id, name, DeviceType.Router)
     {
     }
+
+
+    // Purpose:       Says what a router does in a network (step 12 - its own answer to NetworkDevice's abstract question).
+    // Precondition:  receives nothing.
+    // Postcondition: returns the router's sentence, shown under its name in the Device Properties panel.
+    // A router does NOT override CanHaveIPv4Address (true - one address per port) or UsesDefaultGateway (false - it is
+    // the gateway of the others), so it keeps NetworkDevice's answers to both
+    public override string RoleDescription =>
+        "Router - connects different networks and passes data between them. It is the default gateway of the devices in each network.";
 }

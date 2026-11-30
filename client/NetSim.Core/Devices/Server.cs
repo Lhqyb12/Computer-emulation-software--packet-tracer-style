@@ -21,4 +21,11 @@ public class Server : EndDevice
         : base(id, name, DeviceType.Server)
     {
     }
+
+
+    // Purpose:       Says what a server does in a network (step 12 - its own answer to NetworkDevice's abstract question).
+    // Precondition:  receives nothing.
+    // Postcondition: returns the server's sentence, shown under its name in the Device Properties panel.
+    public override string RoleDescription =>
+        "Server - an end device that gives services to the others, such as web pages, addresses (DHCP) and names (DNS).";
 }

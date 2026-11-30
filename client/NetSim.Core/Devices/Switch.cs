@@ -22,4 +22,18 @@ public class Switch : NetworkDevice
         : base(id, name, DeviceType.Switch)
     {
     }
+
+
+    // Purpose:       Says what a switch does in a network (step 12 - its own answer to NetworkDevice's abstract question).
+    // Precondition:  receives nothing.
+    // Postcondition: returns the switch's sentence, shown under its name in the Device Properties panel.
+    public override string RoleDescription =>
+        "Switch - connects devices inside one local network and passes data between its ports by MAC address.";
+
+    // Purpose:       Says that a switch's ports have no IPv4 addresses (step 12).
+    // Precondition:  receives nothing.
+    // Postcondition: returns false - the switch passes frames by MAC address only and never needs an IP address,
+    //                so the Device Properties panel hides its IP SETTINGS section.
+    // "override" = replaces NetworkDevice's default answer (true) - the only device kind that does
+    public override bool CanHaveIPv4Address => false;
 }

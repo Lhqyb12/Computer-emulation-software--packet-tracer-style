@@ -21,4 +21,11 @@ public class Laptop : EndDevice
         : base(id, name, DeviceType.Laptop)
     {
     }
+
+
+    // Purpose:       Says what a laptop does in a network (step 12 - its own answer to NetworkDevice's abstract question).
+    // Precondition:  receives nothing.
+    // Postcondition: returns the laptop's sentence, shown under its name in the Device Properties panel.
+    public override string RoleDescription =>
+        "Laptop - a portable end device that sends and receives data, like a PC that can move between networks.";
 }
