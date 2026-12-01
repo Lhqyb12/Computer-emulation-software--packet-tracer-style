@@ -78,6 +78,30 @@ public abstract class NetworkDevice
     //                - it IS the gateway of the others - and a switch has no addresses at all.
     public virtual bool UsesDefaultGateway => false;
 
+    // ----- Each kind of device saves its own special settings (step 13 - polymorphism) -----
+
+    // Purpose:       Writes this device's own special settings into a saved network (step 13).
+    // Precondition:  receives settings - the device's "bag" of settings in the save (name -> value as text), not null.
+    // Postcondition: returns nothing. Here it adds nothing - a plain device has no special settings;
+    //                a kind that has some (Router, Switch) overrides it and adds its own entries.
+    // "protected internal" = the device kinds built on this class may override it, and code inside NetSim.Core
+    // (the snapshot builder, step 13.3) may call it - but code outside Core (the screens) can't.
+    // "virtual" = a default exists (do nothing), so overriding it is optional
+    protected internal virtual void SaveSettings(IDictionary<string, string> settings)
+    {
+        // nothing to save for a plain device
+    }
+
+    // Purpose:       Reads this device's own special settings back from a saved network (step 13).
+    // Precondition:  receives settings - the device's "bag" of settings from the save, not null (may be empty).
+    // Postcondition: returns nothing. Here it reads nothing; a kind that saved settings overrides it and takes them back.
+    //                A setting that is missing or broken in the save is skipped and keeps its default value,
+    //                so an older save still loads.
+    protected internal virtual void LoadSettings(IReadOnlyDictionary<string, string> settings)
+    {
+        // nothing to load for a plain device
+    }
+
     // Purpose: Changes the device name.
     // Input:   name - the new name.
     // Output:  nothing. Throws DomainException when the name is empty.

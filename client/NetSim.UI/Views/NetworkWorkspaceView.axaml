@@ -101,6 +101,20 @@
             <PathIcon Data="{StaticResource Icon.Snap}" Classes="SM" />
           </ToggleButton>
 
+          <Rectangle Classes="ToolbarSeparator" />
+
+          <!-- Step 13: save the network as JSON in memory / load the last save back.
+               Load is grey until something was saved (CanExecute). In step 15 they work against the server -->
+          <Button Classes="ToolbarButton" Command="{Binding SaveNetworkSnapshotCommand}" ToolTip.Tip="Save the network (in memory)">
+            <PathIcon Data="{StaticResource Icon.Save}" Classes="SM" />
+          </Button>
+          <Button Classes="ToolbarButton" Command="{Binding LoadNetworkSnapshotCommand}" ToolTip.Tip="Load the last save">
+            <PathIcon Data="{StaticResource Icon.Open}" Classes="SM" />
+          </Button>
+
+          <!-- Step 13: what the last Save / Load did -->
+          <TextBlock Text="{Binding SnapshotStatusText}" Classes="Caption" VerticalAlignment="Center" Margin="8,0,0,0" />
+
         </StackPanel>
       </Border>
 

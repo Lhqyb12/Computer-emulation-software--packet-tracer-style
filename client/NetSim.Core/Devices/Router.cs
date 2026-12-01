@@ -31,4 +31,44 @@ public class Router : NetworkDevice
     // the gateway of the others), so it keeps NetworkDevice's answers to both
     public override string RoleDescription =>
         "Router - connects different networks and passes data between them. It is the default gateway of the devices in each network.";
+
+    // ----- The router's own settings (step 13) -----
+
+    // The name this setting has inside the saved settings "bag". "const" = a fixed text; "private" = only this class uses it
+    private const string IpRoutingKey = "IpRouting";
+
+    // true = the router passes packets between networks (the normal state). On a real Cisco router the command
+    // "no ip routing" turns it off; we use it in routing (step 21) and in the command line (Part 5).
+    // "private set" = everyone can read it, only this class changes it (through SetIpRouting)
+    public bool IpRoutingEnabled { get; private set; } = true;
+
+    // Purpose:       Turns routing between networks on or off.
+    // Precondition:  receives enabled - true to turn it on, false to turn it off.
+    // Postcondition: returns nothing. IpRoutingEnabled now holds the new value.
+    public void SetIpRouting(bool enabled) => IpRoutingEnabled = enabled;   // keep the new value
+
+    // Purpose:       Writes the router's own settings into the save (step 13 - its own answer to NetworkDevice's virtual method).
+    // Precondition:  receives settings - the device's settings "bag" in the save, not null.
+    // Postcondition: returns nothing. The bag now has "IpRouting" = "true" or "false".
+    // "override" = replaces NetworkDevice's empty version
+    protected internal override void SaveSettings(IDictionary<string, string> settings)
+    {
+        // "? :" = if routing is on write "true", otherwise "false"
+        settings[IpRoutingKey] = IpRoutingEnabled ? "true" : "false";
+    }
+
+    // Purpose:       Reads the router's own settings back from the save (step 13).
+    // Precondition:  receives settings - the device's settings "bag" from the save, not null (may be empty).
+    // Postcondition: returns nothing. IpRoutingEnabled has the saved value; when it is missing or not "true"/"false",
+    //                it keeps its default (true).
+    protected internal override void LoadSettings(IReadOnlyDictionary<string, string> settings)
+    {
+        // "TryGetValue" = is the setting in the bag? If yes, its text goes into "text".
+        // "bool.TryParse" = does the text mean true or false? If yes, the answer goes into "enabled".
+        // "&&" = both must succeed, otherwise skip and keep the default
+        if (settings.TryGetValue(IpRoutingKey, out var text) && bool.TryParse(text, out var enabled))
+        {
+            IpRoutingEnabled = enabled;   // take the saved value
+        }
+    }
 }

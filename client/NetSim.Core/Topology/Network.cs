@@ -25,12 +25,21 @@ public sealed class Network
     // device id -> the cables that have one end on that device
     private readonly Dictionary<EntityId, List<Connection>> _connectionsByDevice = [];
 
-    // Purpose: Builds a new, empty network.
+    // Purpose: Builds a new, empty network with a new id.
     // Input:   name - the network name.
     // Output:  none (a constructor). Throws DomainException when the name is empty.
+    //          ": this(...)" = pass on to the second constructor below, with a new id
     public Network(string name)
+        : this(EntityId.New(), name)
     {
-        Id = EntityId.New();                                        // a new unique id
+    }
+
+    // Purpose: Builds an empty network with an id that already exists - for loading a saved network (step 13).
+    // Input:   id - the saved id; name - the network name.
+    // Output:  none (a constructor). Throws DomainException when the name is empty.
+    public Network(EntityId id, string name)
+    {
+        Id = id;                                                    // keep the saved id
         Name = Guard.AgainstNullOrWhiteSpace(name, nameof(name));   // check the name and keep it clean
     }
 

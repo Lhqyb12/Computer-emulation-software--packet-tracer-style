@@ -33,6 +33,7 @@ public static class ApplicationServiceCollectionExtensions
         // The rules of devices (add / move / rename / remove) and of cables (connect / disconnect)
         services.AddScoped<IDeviceService, DeviceService>();
         services.AddScoped<IConnectionService, ConnectionService>();
+        services.AddScoped<INetworkSnapshotService, NetworkSnapshotService>();   // step 13: save / load the open network as JSON
 
         // Steps 4-5: what is selected on the canvas, and how the canvas is looked at (camera, grid, tool).
         // One per sign-in; both reset themselves when another network is opened
