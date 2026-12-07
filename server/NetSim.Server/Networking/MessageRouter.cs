@@ -121,8 +121,8 @@ public class MessageRouter
         // project request was logged as "refused"
         bool success = response is AuthResponse { Success: true } or UsersResponse { Success: true }
             or ProjectResponse { Success: true } or ProjectListResponse { Success: true }
-            or ClassroomResponse { Success: true } or ClassroomListResponse { Success: true };
-
+            or ClassroomResponse { Success: true } or ClassroomListResponse { Success: true }
+            or NetworkResponse { Success: true };   // step 14: save-network / get-network
         // Two "? :" in a row: crashed -> Error, otherwise success -> Information, otherwise Warning
         LogLevel level = crashed ? LogLevel.Error : success ? LogLevel.Information : LogLevel.Warning;
 
@@ -267,6 +267,48 @@ public class MessageRouter
 
                 // ProjectStoreService checks that the project belongs to this user before deleting it
                 return await projects.DeleteAsync(caller.Value.UserId, caller.Value.Email, delete.Id);
+            }
+
+            // Step 14: storing the whole network of one project (the JSON the client builds in step 13)
+            case "save-network":
+            {
+                // Check the token. null = not a valid, existing user
+                var caller = await RequireUserAsync(services, request);
+                if (caller is null)   // not a valid, existing user
+                {
+                    return new NetworkResponse { Success = false, Message = "Not authorized." };   // refuse, in the shape the client expects
+                }
+
+                // The data holds the project id and the network text. "ValueKind == Object" = data { ... } was really sent;
+                // otherwise pass null, and SaveAsync refuses it with a clear message instead of crashing here
+                var save = request.Data.ValueKind == JsonValueKind.Object
+                    ? request.Data.Deserialize<SaveNetworkRequest>(JsonOptions)
+                    : null;
+                var networks = services.GetRequiredService<NetworkStoreService>();   // the network store of this request
+
+                // NetworkStoreService checks size, valid JSON, and that the project belongs to this user (from the token)
+                return await networks.SaveAsync(caller.Value.UserId, caller.Value.Email, save);
+            }
+
+            // Step 14: reading back the saved network of one project
+            case "get-network":
+            {
+                // Check the token. null = not a valid, existing user
+                var caller = await RequireUserAsync(services, request);
+                if (caller is null)   // not a valid, existing user
+                {
+                    return new NetworkResponse { Success = false, Message = "Not authorized." };   // refuse
+                }
+
+                // The data holds the project id - or nothing was sent (then null)
+                var get = request.Data.ValueKind == JsonValueKind.Object
+                    ? request.Data.Deserialize<GetNetworkRequest>(JsonOptions)
+                    : null;
+                var networks = services.GetRequiredService<NetworkStoreService>();   // the network store of this request
+
+                // "?." and "??" = no data -> Guid.Empty, which GetAsync refuses ("No project was sent.").
+                // NetworkStoreService checks that the project belongs to this user before sending anything back
+                return await networks.GetAsync(caller.Value.UserId, caller.Value.Email, get?.ProjectId ?? Guid.Empty);
             }
 
             // Both halves of the Classes screen: the classes I teach, and the classes I joined

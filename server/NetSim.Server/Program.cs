@@ -42,6 +42,7 @@ builder.Services.AddScoped<EmailSender>();   // sends emails
 builder.Services.AddScoped<TokenService>();   // makes and checks JWT tokens
 builder.Services.AddScoped<UserService>();   // the admin's user list / delete
 builder.Services.AddScoped<ProjectStoreService>();   // the users' projects in the database
+builder.Services.AddScoped<NetworkStoreService>();   // step 14: the saved network of each project
 builder.Services.AddScoped<ClassroomStoreService>();   // the classes and their students in the database
 
 

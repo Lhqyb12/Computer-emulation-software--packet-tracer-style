@@ -33,6 +33,9 @@ public class AppDbContext : DbContext
     // The Projects table - the simulator projects every user saves (see Models/ProjectRecord.cs)
     public DbSet<ProjectRecord> Projects => Set<ProjectRecord>();
 
+    // Step 14: the saved network of each project (one row per project at most) -> table "ProjectNetworks"
+    public DbSet<ProjectNetworkRecord> ProjectNetworks => Set<ProjectNetworkRecord>();
+
     // The Classrooms table - one row per class (see Models/ClassroomRecord.cs)
     public DbSet<ClassroomRecord> Classrooms => Set<ClassroomRecord>();
 
@@ -87,6 +90,27 @@ public class AppDbContext : DbContext
 
             // Speeds up the project list, which is always sorted by "last modified" first
             entity.HasIndex(p => p.LastModifiedAtUtc);
+        });
+
+        // Step 14: the saved network of a project
+        modelBuilder.Entity<ProjectNetworkRecord>(entity =>
+        {
+            // The key is the project's id - so a project can never have two saved networks
+            entity.HasKey(n => n.ProjectId);
+
+            // "One-to-one": one project <-> at most one network. The foreign key is ProjectId.
+            // Cascade = when a project is deleted ("delete-project", or its owner is deleted), its network is
+            // deleted with it - no network is ever left behind pointing at a project that no longer exists
+            entity.HasOne(n => n.Project)
+                .WithOne()
+                .HasForeignKey<ProjectNetworkRecord>(n => n.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            // The JSON must be there ("NOT NULL"), and is stored as Postgres "jsonb" - Postgres refuses text
+            // that is not valid JSON, so a broken network can never be stored
+            entity.Property(n => n.NetworkJson)
+                .IsRequired()
+                .HasColumnType("jsonb");
         });
 
         // The Classrooms table

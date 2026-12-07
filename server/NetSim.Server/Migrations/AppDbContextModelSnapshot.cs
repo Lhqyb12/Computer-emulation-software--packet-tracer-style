@@ -69,6 +69,26 @@ namespace NetSim.Server.Migrations
                     b.ToTable("Classrooms");
                 });
 
+            modelBuilder.Entity("NetSim.Server.Models.ProjectNetworkRecord", b =>
+                {
+                    b.Property<Guid>("ProjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("FormatVersion")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("NetworkJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<DateTime>("SavedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("ProjectId");
+
+                    b.ToTable("ProjectNetworks");
+                });
+
             modelBuilder.Entity("NetSim.Server.Models.ProjectRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -229,6 +249,17 @@ namespace NetSim.Server.Migrations
                         .IsRequired();
 
                     b.Navigation("Teacher");
+                });
+
+            modelBuilder.Entity("NetSim.Server.Models.ProjectNetworkRecord", b =>
+                {
+                    b.HasOne("NetSim.Server.Models.ProjectRecord", "Project")
+                        .WithOne()
+                        .HasForeignKey("NetSim.Server.Models.ProjectNetworkRecord", "ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Project");
                 });
 
             modelBuilder.Entity("NetSim.Server.Models.ProjectRecord", b =>
