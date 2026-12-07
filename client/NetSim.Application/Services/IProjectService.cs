@@ -44,6 +44,12 @@ public interface IProjectService
     // Output:  a Task with Success, or Failure InvalidState if no project is open.
     Task<OperationResult> SaveCurrentProjectAsync();
 
+    // Purpose:       Throws away the changes on the canvas and loads the open project's network as last saved (step 15).
+    // Precondition:  receives nothing. A project should be open.
+    // Postcondition: returns a Task with Success - the network and the canvas are as last saved (an empty canvas when
+    //                nothing was saved yet), and nothing is "unsaved"; or Failure with the reason - then nothing changed.
+    Task<OperationResult> ReloadCurrentNetworkAsync();
+
     // Purpose: Saves a copy of the open project under a new name, as a new project (new id), and opens the copy.
     // Input:   newName - the name for the copy.
     // Output:  a Task with Success + the copy, or Failure (InvalidState / ValidationError / Conflict).

@@ -21,14 +21,23 @@ public sealed class ProjectService : IProjectService
 
     private readonly IApplicationState _applicationState;   // remembers the open project
     private readonly IProjectRepository _repository;        // stores the projects
+    private readonly INetworkRepository _networkRepository;        // step 15: stores the network of each project (the server)
+    private readonly INetworkSnapshotService _networkSnapshots;    // step 15: the open network <-> JSON text (step 13)
 
     // Purpose: Builds the service.
-    // Input:   applicationState, repository - passed in by the DI container.
+    // Input:   applicationState, repository - passed in by the DI container;
+    //          networkRepository, networkSnapshots - step 15: where networks are stored, and network <-> JSON.
     // Output:  none (a constructor).
-    public ProjectService(IApplicationState applicationState, IProjectRepository repository)
+    public ProjectService(
+        IApplicationState applicationState,
+        IProjectRepository repository,
+        INetworkRepository networkRepository,
+        INetworkSnapshotService networkSnapshots)
     {
         _applicationState = applicationState;   // keep the open-project state
         _repository = repository;               // keep the storage
+        _networkRepository = networkRepository; // step 15: keep the network store
+        _networkSnapshots = networkSnapshots;   // step 15: keep the network <-> JSON service
 
         // Pass the two events of the state on as this service's own events, so the screens only
         // need to know IProjectService. "(s, e)" = who raised the event, and extra information
@@ -105,16 +114,39 @@ public sealed class ProjectService : IProjectService
             return OperationResult<Project>.Failure(OperationErrorType.NotFound, "Project not found.");
         }
 
+        // Step 15: FIRST ask the server for the project's saved network - before anything is opened.
+        // If this fails, the project is NOT opened: opening it with an empty canvas would let the autosave
+        // overwrite the real network on the server with that empty one
+        var stored = await _networkRepository.LoadAsync(project.Id);
+        if (!stored.Success)
+        {
+            return OperationResult<Project>.Failure(OperationErrorType.InvalidState,
+                $"The project's network could not be loaded: {stored.Message}");
+        }
+
         // Write "opened now" into the project, and store that change
         project.MarkOpened(DateTime.UtcNow);
         await _repository.SaveAsync(project);   // store it, and wait
 
-        // For now an opened project gets an empty network: saving and loading the network itself
-        // comes in steps 13-15, and then this line will load the saved network instead
+        // An empty network first, and the project becomes the open one (loading a network needs an open project)
         OpenEmptyNetworkFor(project);
-
-        // Make it the open project
         _applicationState.SetCurrentProject(project);
+
+        // Step 15: a network was saved for this project - build it and draw it (step 13: all-or-nothing).
+        // "is { } json" = NetworkJson is not null; keep it in "json". null = nothing saved yet -> keep the empty canvas
+        if (stored.NetworkJson is { } json)
+        {
+            var loaded = _networkSnapshots.LoadNetworkFromJson(json);
+
+            // The saved network is damaged - close the project again rather than let the user work on an empty
+            // canvas that the autosave would then save over the damaged one
+            if (!loaded.IsSuccess)
+            {
+                CloseCurrentProject();
+                return OperationResult<Project>.Failure(OperationErrorType.ValidationError,
+                    $"The project's saved network is damaged: {loaded.ErrorMessage}");
+            }
+        }
 
         // Success, with the project
         return OperationResult<Project>.Success(project);
@@ -134,7 +166,13 @@ public sealed class ProjectService : IProjectService
         {
             return OperationResult.Failure(OperationErrorType.InvalidState, "No project is currently open.");
         }
-
+        // Step 15: FIRST store the network on the server. If that fails, stop: nothing is marked "saved",
+        // and the screen shows why
+        var networkSaved = await SaveOpenNetworkAsync(project.Id);
+        if (!networkSaved.IsSuccess)
+        {
+            return networkSaved;
+        }
         // Update "last modified" to now, and store it
         project.Touch(DateTime.UtcNow);
         await _repository.SaveAsync(project);   // store it, and wait
@@ -180,6 +218,14 @@ public sealed class ProjectService : IProjectService
         // Store the copy
         await _repository.SaveAsync(copy);
 
+        // Step 15: store the open network under the COPY's id too - otherwise opening the copy later would show
+        // an empty canvas. If it fails, say so (the copy itself is already stored)
+        var networkSaved = await SaveOpenNetworkAsync(copy.Id);
+        if (!networkSaved.IsSuccess)
+        {
+            return OperationResult<Project>.Failure(networkSaved.ErrorType!.Value,
+                $"The copy was created, but its network was not saved: {networkSaved.ErrorMessage}");
+        }
         // The copy becomes the open project. The network is NOT replaced on purpose:
         // "Save As" keeps working on the same devices and cables, now under the copy's name
         _applicationState.SetCurrentProject(copy);
@@ -317,6 +363,62 @@ public sealed class ProjectService : IProjectService
         return null;
     }
 
+    // Purpose:       Throws away the changes on the canvas and loads the open project's network as last saved (step 15).
+    // Precondition:  receives nothing. A project should be open.
+    // Postcondition: returns Success (the network and the canvas are as last saved; an empty canvas when nothing was
+    //                saved yet) or Failure with the reason - then the canvas did not change.
+    public async Task<OperationResult> ReloadCurrentNetworkAsync()
+    {
+        // Nothing is open - nothing to reload. "is not { } project" = it is null; otherwise keep it in "project"
+        if (CurrentProject is not { } project)
+        {
+            return OperationResult.Failure(OperationErrorType.InvalidState, "No project is currently open.");
+        }
+
+        // Ask the server for the last saved network
+        var stored = await _networkRepository.LoadAsync(project.Id);
+
+        // The server could not be reached, or refused - keep the canvas as it is
+        if (!stored.Success)
+        {
+            return OperationResult.Failure(OperationErrorType.InvalidState, $"The network could not be loaded: {stored.Message}");
+        }
+
+        // Nothing was saved yet for this project - the "last saved" network is an empty one
+        if (stored.NetworkJson is null)
+        {
+            OpenEmptyNetworkFor(project);                   // a new, empty network (the canvas clears itself)
+            _applicationState.MarkCurrentProjectClean();    // nothing is "unsaved" now
+            return OperationResult.Success();
+        }
+
+        // Build the saved network and draw it (step 13: all-or-nothing - on failure the canvas stays as it is)
+        return _networkSnapshots.LoadNetworkFromJson(stored.NetworkJson);
+    }
+    
+    // Purpose:       Stores the open network on the server, under the given project id (step 15).
+    // Precondition:  receives projectId - the project to store it under (the open project, or its "Save As" copy).
+    // Postcondition: returns Success when the network is stored; otherwise Failure with the reason
+    //                (no network open, the server refused, or the server could not be reached).
+    // Used by Save and Save As - one place that knows how to store a network
+    private async Task<OperationResult> SaveOpenNetworkAsync(EntityId projectId)
+    {
+        // The open network as JSON text (step 13: devices, ports, addresses, settings, cables, canvas positions)
+        var snapshot = _networkSnapshots.SaveCurrentNetworkToJson();
+        if (!snapshot.IsSuccess)
+        {
+            // "!" = ErrorType and ErrorMessage are always filled on a failure
+            return OperationResult.Failure(snapshot.ErrorType!.Value, snapshot.ErrorMessage!);
+        }
+
+        // Send it to the store (the server). "!" = Value is always filled on success
+        var stored = await _networkRepository.SaveAsync(projectId, snapshot.Value!);
+
+        // "? :" = success -> Success; failure -> Failure with the store's reason
+        return stored.Success
+            ? OperationResult.Success()
+            : OperationResult.Failure(OperationErrorType.InvalidState, $"The network was not saved: {stored.Message}");
+    }
     // Purpose:       Opens a new, empty network for a project.
     // Precondition:  receives project - the project being created / opened (not null, and its name is not empty -
     //                ValidateNameAsync made sure of it).

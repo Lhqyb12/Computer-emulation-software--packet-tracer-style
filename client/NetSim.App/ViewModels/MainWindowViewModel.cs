@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;               // RelayCommand / IRelayCommand
 using Microsoft.Extensions.DependencyInjection;    // GetRequiredService<T>() - ask the DI container to build/hand us an instance of T
 using NetSim.Application.State;                    // ICurrentUser - who is signed in, for the workspace services
 using NetSim.UI.ViewModels;                        // ShellViewModel - the signed-in simulator workspace, ported from NetSim.UI
+using NetSim.App.Services;                         // NetworkAutosaveService - saves the network by itself (step 15)
 
 
 namespace NetSim.App.ViewModels;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
@@ -256,6 +257,10 @@ public sealed class MainWindowViewModel : ViewModelBase
             // reads this to know which classes are "mine". "!" = we promise it's not null here
             // (ShowSignedIn set it just before calling this method)
             _workspaceScope.ServiceProvider.GetRequiredService<ICurrentUser>().SignIn(SignedInEmail!, _signedInToken!);
+
+            // Step 15: start the autosave thread of this sign-in. It belongs to the box, so sign-out (which disposes
+            // the box) stops it
+            _workspaceScope.ServiceProvider.GetRequiredService<NetworkAutosaveService>().Start();
 
         }
 

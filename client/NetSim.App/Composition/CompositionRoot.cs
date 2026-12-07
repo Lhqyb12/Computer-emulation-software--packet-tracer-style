@@ -5,6 +5,8 @@ using NetSim.Application.Persistence;            // IProjectRepository
 using NetSim.App.Persistence;                    // ServerProjectRepository, ServerClassroomService
 using NetSim.Application.Services;               // IClassroomService
 using NetSim.UI.DependencyInjection;             // AddUIServices
+using NetSim.App.Services;                       // NetworkAutosaveService (step 15)
+using NetSim.Application.State;                  // IAutosaveStatus (step 15.6)
 
 namespace NetSim.App.Composition;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
 
@@ -43,6 +45,19 @@ public static class CompositionRoot
         // (InMemoryProjectRepository is kept in the project - it can be put back here for testing
         // without a server.)
         services.AddScoped<IProjectRepository, ServerProjectRepository>();
+
+        // Step 15: "whoever asks for INetworkRepository gets a ServerNetworkRepository" - the network of each project
+        // is stored on the server (save-network / get-network). Scoped for the same reason: it needs ICurrentUser's token
+        services.AddScoped<INetworkRepository, ServerNetworkRepository>();
+
+        // Step 15: the autosave - one per sign-in (Scoped). When the sign-in "box" is disposed (sign-out), the box
+        // disposes it too, and that stops its background thread
+        services.AddScoped<NetworkAutosaveService>();
+
+        // Step 15.6: "whoever asks for IAutosaveStatus gets THE SAME NetworkAutosaveService of this sign-in" - the
+        // workspace screen (NetSim.UI) listens to its news through this interface. "sp => ..." = how to build it:
+        // take the one that already exists in this box, instead of building a second autosave
+        services.AddScoped<IAutosaveStatus>(sp => sp.GetRequiredService<NetworkAutosaveService>());
 
         // "Whoever asks for IClassroomService gets a ServerClassroomService": the classes, and their rules,
         // live on the server. Scoped for the same reason as above - it needs ICurrentUser's token.

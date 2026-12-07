@@ -1,11 +1,13 @@
-using System;                           // brings in EventArgs - the details an event hands over
-using CommunityToolkit.Mvvm.Input;      // brings in [RelayCommand] - turns a method into a Command a button can call
-using NetSim.Application.State;         // brings in IApplicationState - knows which project is open
-using NetSim.Core.Devices;              // brings in NetworkDevice - the device the canvas asks to show (step 9)
-using NetSim.UI.Common;                 // brings in ViewModelBase - the base class of every screen
-using NetSim.UI.Navigation;             // brings in INavigationService (moving between screens) and INavigationAware
+using System;                                 // brings in EventArgs - the details an event hands over; DateTime
+using System.Threading.Tasks;                 // brings in Task - the Save / Reload buttons wait for the server (step 15)
 using CommunityToolkit.Mvvm.ComponentModel;   // brings in [ObservableProperty] - writes a property that tells the screen when it changes (step 13)
-using NetSim.Application.Services;            // brings in INetworkSnapshotService - save / load the network as JSON (step 13)
+using CommunityToolkit.Mvvm.Input;            // brings in [RelayCommand] - turns a method into a Command a button can call
+using NetSim.Application.Services;            // brings in IProjectService - saves / reloads the project and its network (step 15)
+using NetSim.Application.State;               // brings in IApplicationState (which project is open) and IAutosaveStatus (step 15)
+using NetSim.Core.Devices;                    // brings in NetworkDevice - the device the canvas asks to show (step 9)
+using NetSim.UI.Common;                       // brings in ViewModelBase - the base class of every screen
+using NetSim.UI.Dialogs;                      // brings in IDialogService - the "are you sure?" window (step 15)
+using NetSim.UI.Navigation;                   // brings in INavigationService (moving between screens) and INavigationAware
 
 namespace NetSim.UI.ViewModels;   // the "address" of this file: the ViewModels part of the UI layer
 
@@ -13,6 +15,7 @@ namespace NetSim.UI.ViewModels;   // the "address" of this file: the ViewModels 
 // It holds the Device Library panel (left), the Network Canvas (middle) and the Device Properties panel (right, step 9),
 // and knows whether a project is open. It is the one that CONNECTS them: when the canvas asks for a device's properties
 // (a double-click), this screen opens the properties panel on that device.
+// Step 15: its toolbar saves the network to the server, reloads the last saved version, and shows the autosave's news.
 // "partial" = CommunityToolkit.Mvvm writes a second half of this class at build time (for [RelayCommand]).
 // ": ViewModelBase" = it inherits ErrorMessage, IsBusy and "property changed".
 // "INavigationAware" = the navigation service tells this screen when it is shown (OnNavigatedTo) and when it is left (OnNavigatedFrom)
@@ -21,31 +24,32 @@ public partial class NetworkWorkspaceViewModel : ViewModelBase, INavigationAware
     // "private readonly" = only this class sees them; set once in the constructor, never replaced
     private readonly IApplicationState _applicationState;     // which project is open
     private readonly INavigationService _navigationService;   // moving between screens
-    private readonly INetworkSnapshotService _networkSnapshotService;   // step 13: turns the open network into JSON text and back
+    private readonly IProjectService _projectService;         // step 15: saves / reloads the project and its network
+    private readonly IDialogService _dialogService;           // step 15: asks "are you sure?" before a reload
+    private readonly IAutosaveStatus _autosaveStatus;         // step 15: news from the autosave thread
 
-    // Step 13: the last save, as JSON text, kept in memory only (null = nothing saved yet).
-    // In step 15 this text goes to the server instead
-    private string? _savedNetworkJson;
-
-    // Step 13: a short line in the toolbar that says what the last Save / Load did (e.g. "Saved at 14:05:12").
+    // A short line in the toolbar that says what the last Save / Reload / autosave did (e.g. "Saved at 14:05:12").
     // [ObservableProperty] = CommunityToolkit writes a public "SnapshotStatusText" property that tells the screen when it changes
     [ObservableProperty]
     private string? _snapshotStatusText;
 
-    // Purpose:       Builds the screen, and starts listening to "the open project changed" and to the canvas's
-    //                "show the properties of this device".
+    // Purpose:       Builds the screen, and starts listening to "the open project changed", to the canvas's
+    //                "show the properties of this device", and to the autosave's news (step 15).
     // Precondition:  receives deviceLibrary - the Device Library panel; canvas - the Network Canvas;
     //                deviceProperties - the Device Properties panel (step 9); applicationState - which project is open;
-    //                networkSnapshotService - saves / loads the network as JSON (step 13);
+    //                projectService - saves / reloads the project and its network (step 15);
+    //                dialogService - the "are you sure?" window (step 15); autosaveStatus - the autosave's news (step 15);
     //                navigationService - moving between screens (all passed in by the DI container; none may be null).
-    // Postcondition: returns nothing (a constructor) - the screen holds the three panels and listens to the two events
+    // Postcondition: returns nothing (a constructor) - the screen holds the three panels and listens to the three events
     //                until it is left.
     public NetworkWorkspaceViewModel(
         DeviceLibraryViewModel deviceLibrary,
         NetworkCanvasViewModel canvas,
         DevicePropertiesViewModel deviceProperties,
         IApplicationState applicationState,
-        INetworkSnapshotService networkSnapshotService,
+        IProjectService projectService,
+        IDialogService dialogService,
+        IAutosaveStatus autosaveStatus,
         INavigationService navigationService)
     {
         DeviceLibrary = deviceLibrary;            // keep the Device Library panel
@@ -53,12 +57,15 @@ public partial class NetworkWorkspaceViewModel : ViewModelBase, INavigationAware
         DeviceProperties = deviceProperties;      // keep the Device Properties panel (step 9)
         _applicationState = applicationState;     // keep the application state
         _navigationService = navigationService;   // keep the navigation service
-        _networkSnapshotService = networkSnapshotService;   // step 13: keep the save / load service
+        _projectService = projectService;         // step 15: keep the project service
+        _dialogService = dialogService;           // step 15: keep the dialog service
+        _autosaveStatus = autosaveStatus;         // step 15: keep the autosave's news
 
         // "+=" = when the event is raised, run the named method on the right.
         // A NAMED method (not a small inline function) so it can be removed again with "-=" in OnNavigatedFrom
         _applicationState.CurrentProjectChanged += OnCurrentProjectChanged;      // a project opened / closed
         Canvas.DevicePropertiesRequested += OnDevicePropertiesRequested;          // step 9: a double-click on a device
+        _autosaveStatus.StatusChanged += OnAutosaveStatusChanged;                 // step 15: the autosave tried to save
     }
 
     // Is a project open? false = the screen shows "No project is currently open" instead of the workspace.
@@ -80,55 +87,55 @@ public partial class NetworkWorkspaceViewModel : ViewModelBase, INavigationAware
     [RelayCommand]
     private void GoToProjects() => _navigationService.NavigateTo<ProjectsViewModel>();   // <ProjectsViewModel> = which screen to show
 
-    // Purpose:       Saves the open network as JSON text in memory (step 13) - the toolbar's Save button.
+    // Purpose:       The toolbar's Save button (step 15): saves the open project AND its network to the server now,
+    //                without waiting for the autosave.
     // Precondition:  receives nothing. A project should be open.
-    // Postcondition: returns nothing. On success the text is kept in _savedNetworkJson, the Load button turns on, and the
-    //                status line says when it was saved; on failure the status line says why and the old save is kept.
-    // [RelayCommand] = CommunityToolkit writes "SaveNetworkSnapshotCommand" for this method, so a button can call it
+    // Postcondition: returns a Task that ends when the server answered. The status line says "Saved at ..." or why it failed.
+    // [RelayCommand] on an "async Task" method = CommunityToolkit writes "SaveNetworkCommand"; while it runs, the button
+    // is disabled by itself, so a double click can't send two saves
     [RelayCommand]
-    private void SaveNetworkSnapshot()
+    private async Task SaveNetworkAsync()
     {
-        // Ask the service for the JSON of the whole network (step 13.6)
-        var result = _networkSnapshotService.SaveCurrentNetworkToJson();
+        // The same save as the main Save of the app (ProjectService.SaveCurrentProjectAsync, step 15.4)
+        var result = await _projectService.SaveCurrentProjectAsync();
 
-        // It failed (no project is open) - say why and stop
-        if (!result.IsSuccess)
-        {
-            SnapshotStatusText = result.ErrorMessage;
-            return;
-        }
-
-        // Keep the text in memory
-        _savedNetworkJson = result.Value;
-
-        // Say when it was saved and how long the text is. "HH:mm:ss" = hours:minutes:seconds; "!" = Value is not null on success
-        SnapshotStatusText = $"Saved at {DateTime.Now:HH:mm:ss} ({result.Value!.Length} characters)";
-
-        // There is something to load now - ask the Load button to check again whether it may be clicked
-        LoadNetworkSnapshotCommand.NotifyCanExecuteChanged();
-    }
-
-    // Purpose:       Replaces the open network with the last save (step 13) - the toolbar's Load button.
-    // Precondition:  receives nothing. Called only when something was saved (CanLoadNetworkSnapshot).
-    // Postcondition: returns nothing. On success the network and the canvas are exactly as they were at the last Save,
-    //                and the status line says so; on failure the status line says why and nothing changed.
-    // "CanExecute = ..." = the button is enabled only while CanLoadNetworkSnapshot returns true
-    [RelayCommand(CanExecute = nameof(CanLoadNetworkSnapshot))]
-    private void LoadNetworkSnapshot()
-    {
-        // Ask the service to rebuild the network from the saved text (step 13.6)
-        var result = _networkSnapshotService.LoadNetworkFromJson(_savedNetworkJson!);
-
-        // "? :" = success -> say it was loaded; failure -> show why
+        // "? :" = success -> the time; failure -> the reason
         SnapshotStatusText = result.IsSuccess
-            ? $"Loaded the save at {DateTime.Now:HH:mm:ss}"
+            ? $"Saved at {DateTime.Now:HH:mm:ss}"
             : result.ErrorMessage;
     }
 
-    // Purpose:       Says whether the Load button may be clicked (step 13).
-    // Precondition:  receives nothing.
-    // Postcondition: returns true only when there is a save in memory.
-    private bool CanLoadNetworkSnapshot() => _savedNetworkJson is not null;
+    // Purpose:       The toolbar's Reload button (step 15): throws away the changes on the canvas and loads the last
+    //                version saved on the server.
+    // Precondition:  receives nothing. A project should be open.
+    // Postcondition: returns a Task. When there are unsaved changes, the user is asked first; if she cancels, nothing
+    //                changes. Otherwise the network and the canvas are exactly as last saved, and the status line says so
+    //                (or why it failed).
+    [RelayCommand]
+    private async Task ReloadNetworkAsync()
+    {
+        // Unsaved changes would be lost - ask first. "isDestructive: true" = the confirm button is shown in red
+        if (_applicationState.IsCurrentProjectDirty)
+        {
+            var confirmed = await _dialogService.ShowConfirmationAsync(
+                "Reload the saved network?",                                         // the title
+                "Your changes since the last save will be lost.",                    // the message
+                confirmText: "Reload",                                               // the confirm button
+                isDestructive: true);
+
+            // She cancelled - stop, nothing changes
+            if (!confirmed)
+                return;
+        }
+
+        // Load the last saved network from the server (ProjectService.ReloadCurrentNetworkAsync, step 15.6)
+        var result = await _projectService.ReloadCurrentNetworkAsync();
+
+        // "? :" = success -> the time; failure -> the reason
+        SnapshotStatusText = result.IsSuccess
+            ? $"Reloaded the saved network at {DateTime.Now:HH:mm:ss}"
+            : result.ErrorMessage;
+    }
 
     // Purpose:       Called by the navigation service every time this screen is shown.
     // Precondition:  receives nothing.
@@ -146,6 +153,7 @@ public partial class NetworkWorkspaceViewModel : ViewModelBase, INavigationAware
     {
         _applicationState.CurrentProjectChanged -= OnCurrentProjectChanged;    // "-=" = stop listening to "project changed"
         Canvas.DevicePropertiesRequested -= OnDevicePropertiesRequested;        // step 9: stop listening to the canvas's double-clicks
+        _autosaveStatus.StatusChanged -= OnAutosaveStatusChanged;               // step 15: stop listening to the autosave
         Canvas.Detach();                                                       // the canvas stops listening to its states
         DeviceProperties.Detach();                                             // step 9: and so does the properties panel
     }
@@ -153,15 +161,18 @@ public partial class NetworkWorkspaceViewModel : ViewModelBase, INavigationAware
     // Purpose:       Runs when a project is opened or closed.
     // Precondition:  receives sender, e - the event's values (not used); called by CurrentProjectChanged.
     // Postcondition: returns nothing - the screen was told that HasCurrentProject may have changed (it shows / hides the
-    //                workspace), and the save in memory was forgotten (step 13), so the Load button is grey again.
-    // Step 13: the save in memory belongs to the project it was made in - forget it, so it is never loaded into another project
+    //                workspace), and the status line of the previous project was cleared.
     private void OnCurrentProjectChanged(object? sender, EventArgs e)
     {
-        OnPropertyChanged(nameof(HasCurrentProject));            // the screen checks again whether a project is open
-        _savedNetworkJson = null;                                // forget the save of the previous project
-        SnapshotStatusText = null;                               // and its status line
-        LoadNetworkSnapshotCommand.NotifyCanExecuteChanged();    // the Load button turns grey again
+        OnPropertyChanged(nameof(HasCurrentProject));   // the screen checks again whether a project is open
+        SnapshotStatusText = null;                      // the previous project's status line does not belong here
     }
+
+    // Purpose:       Step 15 - shows the autosave's news in the status line.
+    // Precondition:  receives sender - the autosave (not used); text - what happened. Always called on the UI thread
+    //                (the autosave posts it there), so it may change the screen directly.
+    // Postcondition: returns nothing - the status line shows the text.
+    private void OnAutosaveStatusChanged(object? sender, string text) => SnapshotStatusText = text;
 
     // Purpose:       Step 9 - runs when the canvas asks for a device's properties (the user double-clicked it).
     // Precondition:  receives sender - who raised it (the canvas view model, not used); device - the double-clicked device.

@@ -103,18 +103,17 @@
 
           <Rectangle Classes="ToolbarSeparator" />
 
-          <!-- Step 13: save the network as JSON in memory / load the last save back.
-               Load is grey until something was saved (CanExecute). In step 15 they work against the server -->
-          <Button Classes="ToolbarButton" Command="{Binding SaveNetworkSnapshotCommand}" ToolTip.Tip="Save the network (in memory)">
+          <!-- Step 15: save the project and its network to the server now / reload the last saved version.
+               While a click is still waiting for the server, its button is grey by itself (an async command) -->
+          <Button Classes="ToolbarButton" Command="{Binding SaveNetworkCommand}" ToolTip.Tip="Save to the server now (it also saves by itself every 20 seconds)">
             <PathIcon Data="{StaticResource Icon.Save}" Classes="SM" />
           </Button>
-          <Button Classes="ToolbarButton" Command="{Binding LoadNetworkSnapshotCommand}" ToolTip.Tip="Load the last save">
+          <Button Classes="ToolbarButton" Command="{Binding ReloadNetworkCommand}" ToolTip.Tip="Reload the last saved version (unsaved changes are lost)">
             <PathIcon Data="{StaticResource Icon.Open}" Classes="SM" />
           </Button>
 
-          <!-- Step 13: what the last Save / Load did -->
+          <!-- What the last Save / Reload / autosave did, e.g. "Autosaved at 14:05:12 (85 ms)" -->
           <TextBlock Text="{Binding SnapshotStatusText}" Classes="Caption" VerticalAlignment="Center" Margin="8,0,0,0" />
-
         </StackPanel>
       </Border>
 

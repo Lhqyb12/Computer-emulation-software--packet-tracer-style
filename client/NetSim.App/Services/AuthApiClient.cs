@@ -313,6 +313,67 @@ public class AuthApiClient
         }
     }
 
+    // ----- The network of a project (step 15) -----
+
+    // Purpose:       Asks the server to store the whole network of one project (step 15).
+    // Precondition:  receives projectId - the project; networkJson - the network as JSON text (from NetworkJson.ToJson,
+    //                step 13); token - the user's JWT (the server reads who is saving from it).
+    // Postcondition: returns a NetworkResult - Success + SavedAtUtc, or Success = false with the reason. Never throws:
+    //                when the server can't be reached even after 3 tries, IsConnectionProblem is true.
+    //                Safe to try again by itself: saving the same network twice gives the same result
+    public Task<NetworkResult> SaveNetworkAsync(Guid projectId, string networkJson, string token) =>
+        SendNetworkRequestAsync("save-network", new { projectId, networkJson }, token);
+
+    // Purpose:       Asks the server for the saved network of one project (step 15).
+    // Precondition:  receives projectId - the project; token - the user's JWT.
+    // Postcondition: returns a NetworkResult - Success + NetworkJson (null when nothing was saved yet), or
+    //                Success = false with the reason. Never throws; IsConnectionProblem as above.
+    //                Safe to try again by itself: reading does not change anything
+    public Task<NetworkResult> GetNetworkAsync(Guid projectId, string token) =>
+        SendNetworkRequestAsync("get-network", new { projectId }, token);
+
+    // Purpose:       Sends one network request WITH retry, and turns the answer into a NetworkResult (step 15).
+    // Precondition:  receives type - "save-network" or "get-network"; data - the message data; token - the user's JWT.
+    // Postcondition: returns the server's answer, with RoundTrip and Attempts filled in; or a failed result with
+    //                IsConnectionProblem = true when the server could not be reached. Never throws
+    private async Task<NetworkResult> SendNetworkRequestAsync(string type, object data, string token)
+    {
+        // Sending or reading the answer can fail, so it runs inside "try"
+        try
+        {
+            // Object -> JSON text: { "type": "save-network", "token": "...", "data": { "projectId": "...", ... } }
+            string requestJson = JsonSerializer.Serialize(new { type, token, data }, JsonOptions);
+
+            // Send it - with up to 3 tries, because both network requests are safe to repeat (step 15.1)
+            SocketReply reply = await _socket.SendWithRetryAsync(requestJson);
+
+            // JSON text -> NetworkResult object. "??" = if the answer was the JSON word "null", use a failed result
+            var result = JsonSerializer.Deserialize<NetworkResult>(reply.Text, JsonOptions)
+                ?? new NetworkResult { Success = false, Message = "No response from server." };
+
+            // Add what only the client knows: how long it took, and how many tries
+            result.RoundTrip = reply.RoundTrip;
+            result.Attempts = reply.Attempts;
+
+            // Hand it back
+            return result;
+        }
+        // The server could not be reached even after all the tries (down, no network, no answer in time)
+        catch (Exception ex) when (ex is TimeoutException or System.Net.Sockets.SocketException or System.IO.IOException)
+        {
+            return new NetworkResult
+            {
+                Success = false,
+                IsConnectionProblem = true,                                           // not "no" - no answer at all
+                Message = "Could not reach the server. Your work will be saved when it is back."
+            };
+        }
+        // Anything else (e.g. an answer that is not valid JSON)
+        catch (Exception)
+        {
+            return new NetworkResult { Success = false, Message = "The server's answer could not be read." };
+        }
+    }
 
 
 
