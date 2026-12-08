@@ -60,6 +60,12 @@ public class User
     public DateTime? VerifyCodeExpiresAt { get; set; }   // when the verification code stops working, or null
     public int VerifyAttempts { get; set; }   // how many wrong codes were typed for the current code
 
+    // Step 16.6: the "version" of this user's sign-in. It is written INTO every token the server gives this user, and
+    // every request compares the two: a token whose number is not the current one is refused.
+    // It goes up by 1 on every sign-in (so a new sign-in ends the session on the other computer - the policy the user
+    // chose) and on every password reset (so whoever knew the old password is thrown out at once, not after 8 hours)
+    public int TokenVersion { get; set; }
+
 
 
 

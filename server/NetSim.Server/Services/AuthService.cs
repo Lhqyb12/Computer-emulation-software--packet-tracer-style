@@ -38,22 +38,43 @@ public class AuthService
     // Records security events (failed logins, password resets...) for the Super Admin dashboard
     private readonly SecurityLog _security;
 
+    // Step 16.4: counts failed sign-ins and locks guessing (one for the whole server - see LoginThrottle)
+    private readonly LoginThrottle _throttle;
+
+    // Step 16.4: the address of the client behind this request (the router fills it in) - the throttle counts by it
+    private readonly ClientInfo _client;
+
+    // Step 16.5: "at most N times per window" - for asking for new codes (one for the whole server)
+    private readonly RequestRateLimiter _limiter;
+
+    // Step 16.5: the limits for asking for a code (a password reset code, or a new verification code).
+    // Per email: 3 in 15 minutes - a real user needs one, maybe two; per address: 10 in 15 minutes - one computer can't
+    // ask for codes for many different emails
+    private const int MaxCodeRequestsPerEmail = 3;
+    private const int MaxCodeRequestsPerIp = 10;
+    private static readonly TimeSpan CodeRequestWindow = TimeSpan.FromMinutes(15);
+
     // Purpose: Builds the auth service with the objects it needs.
     // Input:   db - the database; email - sends mail; tokens - creates JWTs; config - the settings;
-    //          security - the security event log.
+    //          security - the security event log; throttle - the failed sign-in counter (step 16.4);
+    //          client - the address of this request's client (step 16.4);
+    //          limiter - "at most N times per window" for asking for codes (step 16.5).
     // Output:  none (a constructor) - a new AuthService.
-    // The constructor. Dependency Injection: we do not create these five objects ourselves; the DI
+    // The constructor. Dependency Injection: we do not create these objects ourselves; the DI
     // container (see Program.cs) creates them and passes them in, so this class doesn't know/care
     // how the database connection or the mail sender are actually built
     public AuthService(AppDbContext db, EmailSender email, TokenService tokens, IConfiguration config,
-        SecurityLog security)
+        SecurityLog security, LoginThrottle throttle, ClientInfo client, RequestRateLimiter limiter)
     {
-        // Keep the five objects in the fields so the methods below can use them
+        // Keep the objects in the fields so the methods below can use them
         _db = db;
         _email = email;   // keep the email sender
         _tokens = tokens;   // keep the token service
         _config = config;   // keep the settings
         _security = security;   // keep the security log
+        _throttle = throttle;   // step 16.4: keep the failed sign-in counter
+        _client = client;       // step 16.4: keep this request's client address
+        _limiter = limiter;     // step 16.5: keep the rate limiter
     }
 
 
@@ -155,6 +176,18 @@ public class AuthService
     // Checks an email and a password, and on success returns a token that proves who the user is
     public async Task<AuthResponse> LoginAsync(LoginRequest request)
     {
+        // Step 16.4: FIRST - is sign-in locked for this email from this address (or for this address)?
+        // Checked before anything else, even before the password: while locked, the right password is refused too,
+        // otherwise an attacker would simply go on guessing. The same answer for real and made-up emails, so the lock
+        // does not reveal which emails are registered
+        if (_throttle.GetRemainingLock(request.Email, _client.IpAddress) is { } wait)
+        {
+            // Whole minutes, rounded up: 4.2 minutes left -> "5 minutes". "Math.Ceiling" = round up
+            int minutes = (int)Math.Ceiling(wait.TotalMinutes);
+            await _security.RecordAsync("Login blocked", request.Email, $"Locked after too many failed sign-ins ({minutes} min left)");
+            return new AuthResponse { Success = false, Message = $"Too many failed sign-in attempts. Try again in {minutes} minute(s)." };
+        }
+
         // FirstOrDefaultAsync returns the matching user or null if none was found (unlike First, which would throw)
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Email == request.Email);
 
@@ -168,6 +201,12 @@ public class AuthService
             // The client gets the generic message; the real reason is written only to the owner's
             // security log, which the client can never see
             await _security.RecordAsync("Login failed", request.Email, "Unknown email");
+
+            // Step 16.4: a guess at an unknown email counts too - exactly like a wrong password, so the counts don't
+            // reveal which emails exist. "true" = this failure just started a lock -> write that to the security log
+            if (_throttle.RecordFailure(request.Email, _client.IpAddress))
+                await _security.RecordAsync("Login locked", request.Email, "Too many failed sign-ins - locked for 5 minutes");
+
             return new AuthResponse { Success = false, Message = "Wrong email or password." };   // fail - the same message for both cases, so nobody learns which emails exist
         }
 
@@ -181,8 +220,16 @@ public class AuthService
         {
             // The real reason (wrong password) goes only to the security log
             await _security.RecordAsync("Login failed", request.Email, "Wrong password");
+
+            // Step 16.4: count the wrong password; "true" = it just started a lock
+            if (_throttle.RecordFailure(request.Email, _client.IpAddress))
+                await _security.RecordAsync("Login locked", request.Email, "Too many failed sign-ins - locked for 5 minutes");
+
             return new AuthResponse { Success = false, Message = "Wrong email or password." };   // fail - the same message for both cases, so nobody learns which emails exist
         }
+
+        // Step 16.4: the password is right - forget this pair's failures (the address's count is kept, see LoginThrottle)
+        _throttle.RecordSuccess(request.Email, _client.IpAddress);
 
         // Checked only AFTER the password was proven correct - so this answer is given only to the person
         // who registered the account, and an attacker can't use it to find out which emails are registered
@@ -206,6 +253,10 @@ public class AuthService
 
         // Remember when this user last signed in. UtcNow = the time without a time zone, the same everywhere
         user.LastLoginAt = DateTime.UtcNow;
+
+        // Step 16.6: a new sign-in ends every earlier session of this user (the policy chosen for this project): the
+        // version goes up, so every token given before carries the old number and is refused from now on
+        user.TokenVersion++;
 
         // Save that change (an UPDATE statement)
         await _db.SaveChangesAsync();   // write the change to the database
@@ -305,6 +356,9 @@ public class AuthService
         // Remember when this user last signed in
         user.LastLoginAt = DateTime.UtcNow;
 
+        // Step 16.6: a Google sign-in is a sign-in too - it ends every earlier session of this user
+        user.TokenVersion++;
+
         // Save everything that changed above (a new user, a new link, or just the login time)
         await _db.SaveChangesAsync();   // write the change to the database
 
@@ -328,6 +382,14 @@ public class AuthService
     // Step 1 of "forgot my password": creates a 6-digit code and emails it to the user
     public async Task<AuthResponse> ForgotPasswordAsync(ForgotPasswordRequest request)
     {
+        // Step 16.5: too many code requests for this email, or from this address? Then send nothing - but give the
+        // SAME answer as always, so the limit reveals nothing about which emails exist
+        if (!MayRequestCode("reset", request.Email))
+        {
+            await _security.RecordAsync("Password reset throttled", request.Email, "Too many code requests - no code was sent");
+            return new AuthResponse { Success = true, Message = "If an account exists for that email, a reset code was sent." };
+        }
+
         // Find the user by email. null = no such user
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Email == request.Email);
 
@@ -466,6 +528,10 @@ public class AuthService
         // Replace the stored hash with the hash of the new password
         user.PasswordHash = PasswordHasher.Hash(request.NewPassword);
 
+        // Step 16.6: a new password ends EVERY session of this user at once - whoever signed in with the old password
+        // (maybe the reason for the reset) is thrown out on their next request, not when their token expires
+        user.TokenVersion++;
+
         // "Burn" the code after it was used - the same code can never be used a second time (single-use),
         // and any older reset request that was still active is cancelled too
         user.ResetCodeHash = null;
@@ -570,6 +636,13 @@ public class AuthService
     // Sends a new verification code to a user who did not receive (or lost) the first one
     public async Task<AuthResponse> ResendVerificationAsync(ResendVerificationRequest request)
     {
+        // Step 16.5: too many code requests? Send nothing, and give the same answer as always
+        if (!MayRequestCode("verify", request.Email))
+        {
+            await _security.RecordAsync("Verification resend throttled", request.Email, "Too many code requests - no code was sent");
+            return new AuthResponse { Success = true, Message = "If that account is waiting for verification, a new code was sent." };
+        }
+
         // Find the user by email. null = no such user
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Email == request.Email);
 
@@ -644,6 +717,23 @@ public class AuthService
 
 
 
+
+    // Purpose:       Says whether one more code may be asked for, for this email and from this address (step 16.5).
+    // Precondition:  receives kind - "reset" or "verify" (each kind is counted on its own); email - what was typed
+    //                (may be null).
+    // Postcondition: returns true when both limits still have room (and this request was counted in both);
+    //                false when either is used up - then the caller sends no code.
+    // Why both: per email stops flooding one mailbox and endless fresh guesses on one account; per address stops one
+    // computer from asking for codes for many different emails
+    private bool MayRequestCode(string kind, string? email)
+    {
+        // The address first. "??" = "unknown" when there is no address
+        bool addressOk = _limiter.TryAcquire($"{kind}-ip:{_client.IpAddress ?? "unknown"}", MaxCodeRequestsPerIp, CodeRequestWindow);
+
+        // Then the email (written the same way however it was typed). "&&" = checked only when the address had room
+        return addressOk
+            && _limiter.TryAcquire($"{kind}-email:{RequestRateLimiter.Normalize(email)}", MaxCodeRequestsPerEmail, CodeRequestWindow);
+    }
 
     // Purpose: Creates a random 6-digit code.
     // Input:   nothing.

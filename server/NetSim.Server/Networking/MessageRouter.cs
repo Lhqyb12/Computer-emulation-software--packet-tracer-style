@@ -70,8 +70,10 @@ public class MessageRouter
             // JSON text -> RequestMessage object
             RequestMessage? request = JsonSerializer.Deserialize<RequestMessage>(requestJson, JsonOptions);
 
-            // The text was "null", or its "data" part is not a JSON object ({ ... })
-            if (request is null || request.Data.ValueKind != JsonValueKind.Object)
+            // The text was "null", or it has no type (step 16.3: "type": null used to crash below, at request.Type.Length),
+            // or its "data" part is not a JSON object ({ ... }).
+            // "string.IsNullOrWhiteSpace" = null, "" or only spaces
+            if (request is null || string.IsNullOrWhiteSpace(request.Type) || request.Data.ValueKind != JsonValueKind.Object)
             {
                 response = Fail("The message must have a type and a data object.");
             }
@@ -464,7 +466,11 @@ public class MessageRouter
             await security.RecordAsync("Access denied", email, $"Role '{role}' tried {request.Type}");   // record: a non-admin tried an admin action
             return null;   // null = refuse the request
         }
-
+        // Step 16.6: the same account and session checks as every other signed-in action - the account still exists,
+        // and this token is from its CURRENT sign-in (an admin who signed in elsewhere is ended here too)
+        if (await RequireUserAsync(services, request) is null)
+            return null;   // null = refuse the request (RequireUserAsync already wrote the reason to the security log)
+            
         // A verified admin
         return identity;
     }
@@ -505,14 +511,32 @@ public class MessageRouter
 
         // Step 3 - does this account still exist? A token stays valid until it expires, even if an admin deleted
         // the account in the meantime - without this check, a deleted user could keep using their old token
+        // Step 16.6: read the user's CURRENT sign-in version in the same query. "(int?)" = null when there is no such
+        // user (without it, a missing user would read as 0 and look like a real version)
         var db = services.GetRequiredService<AppDbContext>();
-        if (!await db.Users.AnyAsync(u => u.Id == userId))   // no user row with this id any more?
+        int? currentVersion = await db.Users
+            .Where(u => u.Id == userId)
+            .Select(u => (int?)u.TokenVersion)
+            .FirstOrDefaultAsync();
+        if (currentVersion is null)   // no user row with this id any more?
         {
             await security.RecordAsync("Unauthorized request", email, $"{request.Type} - The account no longer exists");   // record: a deleted account used its old token
             return null;   // null = refuse the request
         }
 
-        // A verified, existing user
+        // Step 4 (step 16.6) - is this token from the user's CURRENT sign-in? The version written inside the token must be
+        // the one stored now. It is not, when the user signed in again somewhere else (that ended this session - the
+        // chosen policy), or reset the password. A token from before step 16.6 has no version at all - also refused,
+        // so after this update everyone simply signs in once more
+        string? tokenVersion = identity.FindFirst(TokenService.VersionClaim)?.Value;
+        if (tokenVersion != currentVersion.Value.ToString())
+        {
+            await security.RecordAsync("Unauthorized request", email,
+                $"{request.Type} - An ended session (the user signed in again, or the password was reset)");
+            return null;   // null = refuse the request
+        }
+
+        // A verified, existing user, on their current session
         return (userId, email);
     }
 

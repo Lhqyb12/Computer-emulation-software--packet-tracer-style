@@ -101,7 +101,7 @@
                         <StackPanel Spacing="12">
                             <TextBlock Classes="title" Text="Server status" />
                             <!-- Two columns (a 160-pixel name column and the rest for the value) and three rows -->
-                            <Grid ColumnDefinitions="160,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="8">
+                            <Grid ColumnDefinitions="160,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="8">
                                 <!-- Row 0: the address the socket server listens on -->
                                 <TextBlock Grid.Row="0" Grid.Column="0" Classes="label" Text="Address" />
                                 <TextBlock Grid.Row="0" Grid.Column="1" Classes="cell" Text="{Binding ServerAddress}" />
@@ -115,6 +115,12 @@
                                 <!-- Row 2: how long the server has been running -->
                                 <TextBlock Grid.Row="2" Grid.Column="0" Classes="label" Text="Running for" />
                                 <TextBlock Grid.Row="2" Grid.Column="1" Classes="cell" Text="{Binding Uptime}" />
+
+                                <!-- Row 3 (step 16.1): is the socket server really accepting clients? Green / red, like the database -->
+                                <TextBlock Grid.Row="3" Grid.Column="0" Classes="label" Text="Socket server" />
+                                <TextBlock Grid.Row="3" Grid.Column="1" Classes="cell" Text="{Binding SocketStatus}"
+                                           Classes.ok="{Binding IsSocketOk}"
+                                           Classes.bad="{Binding IsSocketDown}" />
                             </Grid>
                         </StackPanel>
                     </Border>

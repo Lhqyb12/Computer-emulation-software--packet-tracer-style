@@ -22,16 +22,24 @@ public class ClassroomStoreService
     // and a student copying the code from the board would type the wrong one
     private const string JoinCodeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 
+    // Step 16.5: how many join attempts one user may make in 15 minutes. A student needs one or two (a typo);
+    // without a limit, someone could try code after code until one opens a class that is not theirs
+    private const int MaxJoinAttemptsPerUser = 10;
+    private static readonly TimeSpan JoinAttemptWindow = TimeSpan.FromMinutes(15);
+
     private readonly AppDbContext _db;          // the connection to the database
     private readonly SecurityLog _security;     // records security events (a refused attempt, a removed student)
+    private readonly RequestRateLimiter _limiter;   // step 16.5: "at most N times per window" (one for the whole server)
 
     // Purpose: Builds the classroom store.
-    // Input:   db - the database; security - the security event log (both passed in by dependency injection).
+    // Input:   db - the database; security - the security event log; limiter - the rate limiter (step 16.5)
+    //          (all passed in by dependency injection).
     // Output:  none (a constructor).
-    public ClassroomStoreService(AppDbContext db, SecurityLog security)
+    public ClassroomStoreService(AppDbContext db, SecurityLog security, RequestRateLimiter limiter)
     {
         _db = db;               // keep the database connection
         _security = security;   // keep the security log
+        _limiter = limiter;     // step 16.5: keep the rate limiter
     }
 
     // Purpose: Reads both halves of the Classes screen for one user.
@@ -148,6 +156,15 @@ public class ClassroomStoreService
     // Output:  a ClassroomResponse: Success + the class (as a student sees it), or Failure with the reason.
     public async Task<ClassroomResponse> JoinAsync(int userId, string? email, string? joinCode)
     {
+        // Step 16.5: too many join attempts by this user lately? Counted per USER (the id comes from the verified
+        // token), so changing computers does not help. Here the answer may say so openly: the caller is signed in,
+        // and the limit reveals nothing about which codes exist
+        if (!_limiter.TryAcquire($"join-user:{userId}", MaxJoinAttemptsPerUser, JoinAttemptWindow))
+        {
+            await _security.RecordAsync("Class join throttled", email, $"More than {MaxJoinAttemptsPerUser} join attempts in 15 minutes");
+            return Fail("Too many join attempts. Wait 15 minutes, and check the code with your teacher.");
+        }
+
         // Small letters and spaces around the code are fine. "??" = if joinCode is null, use an empty text
         var code = (joinCode ?? string.Empty).Trim().ToUpperInvariant();
 

@@ -38,6 +38,16 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 // These have to be Scoped (not Singleton) because they depend on AppDbContext, which is itself Scoped -
 // DbContext is not thread-safe, and a single instance of it must never be shared across concurrent requests
 builder.Services.AddScoped<AuthService>();
+
+// Step 16.4: the failed sign-in counter. Singleton = ONE for the whole server, so every request sees the same counts
+// (a Scoped one would start from zero on every message, and would never lock anything).
+// TimeProvider.System = the real clock; the tests give LoginThrottle a fake one
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<LoginThrottle>();
+
+// Step 16.5: "at most N times per window" for asking for codes and for joining classes - also ONE for the whole server
+builder.Services.AddSingleton<RequestRateLimiter>();
+
 builder.Services.AddScoped<EmailSender>();   // sends emails
 builder.Services.AddScoped<TokenService>();   // makes and checks JWT tokens
 builder.Services.AddScoped<UserService>();   // the admin's user list / delete
@@ -53,6 +63,9 @@ builder.Services.AddScoped<SecurityLog>();   // writes security events
 // Our own communication layer: one of each for the whole life of the server
 builder.Services.AddSingleton<ServerKeys>();
 builder.Services.AddSingleton<MessageRouter>();   // one router for the whole server
+// Step 16.2: the "SocketServer" section of appsettings.json -> SocketServerOptions. SocketServer receives it in its
+// constructor (IOptions<SocketServerOptions>). A setting missing from the file keeps its default value
+builder.Services.Configure<SocketServerOptions>(builder.Configuration.GetSection(SocketServerOptions.SectionName));
 builder.Services.AddSingleton<SocketServer>();   // one listening server for the whole program
 
 // Fail at startup, with a clear message, rather than on the first login.
@@ -100,11 +113,29 @@ await app.StartAsync();
 // it is what ends the server's Accept loop
 var lifetime = app.Services.GetRequiredService<IHostApplicationLifetime>();
 
-// Ask the DI container for the one SocketServer (it is built now, together with its router and keys)
-var socketServer = app.Services.GetRequiredService<SocketServer>();
+// Ask the DI container for the one SocketServer (it is built now, together with its router and keys).
+// Step 16.2: building it checks the settings in appsettings.json - a wrong value throws InvalidOperationException with
+// a clear message. Show only that message (not a long technical "stack trace"), stop the host, and end the program
+SocketServer socketServer;
+try
+{
+    socketServer = app.Services.GetRequiredService<SocketServer>();
+}
+catch (InvalidOperationException ex)
+{
+    // Console.Error = the terminal's error stream. The message already says which setting is wrong and why
+    Console.Error.WriteLine($"The server can't start: {ex.Message}");
 
-// "_ =" means: start it in the background and do not wait for it to finish
-_ = socketServer.RunAsync(lifetime.ApplicationStopping);
+    // Stop the host cleanly, and mark the program as failed (exit code 1 = "something went wrong")
+    await app.StopAsync();
+    Environment.ExitCode = 1;
+    return;
+}
+
+// Start it in the background and KEEP its Task (step 16.1 - before, "_ =" threw it away, so nobody could ever know
+// how it ended). The window shows its live status (SocketServer.IsListening / FailureMessage), and on shutdown we wait
+// for it below, so the server closes its port cleanly before the program ends
+Task socketServerTask = socketServer.RunAsync(lifetime.ApplicationStopping);
 
 // The Super Admin window runs on its own thread, next to the socket server.
 // A desktop UI on Windows needs an "STA" thread (the client gets this from [STAThread] on Main);
@@ -134,3 +165,7 @@ uiThread.Join();
 
 // Stop the host: this raises ApplicationStopping, which ends the socket server's loop
 await app.StopAsync();
+
+// Step 16.1: wait until the socket server's loop has really ended (it stops when ApplicationStopping is raised),
+// so its listening socket is closed before the program exits
+await socketServerTask;

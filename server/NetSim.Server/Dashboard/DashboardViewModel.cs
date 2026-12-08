@@ -39,6 +39,8 @@ public class DashboardViewModel : ObservableObject
     private int _errorCount;                          // how many requests crashed since the server started
     private string _uptime = string.Empty;            // the "Running for" text
     private string _databaseStatus = "Checking...";   // the database status text
+    private string _socketStatus = "Starting...";     // step 16.1: the socket server status text
+    private bool _socketOk;                           // step 16.1: true while the socket server accepts clients
     // null = not checked yet, true = the last database read worked, false = it failed
     private bool? _databaseOk;
     private string? _usersError;                      // the error text above the Users table (null = no error)
@@ -62,9 +64,10 @@ public class DashboardViewModel : ObservableObject
         // it sits on, so the method knows which user to delete
         DeleteUserCommand = new AsyncRelayCommand<UserRow>(DeleteUserAsync);
 
-        // The address our socket server listens on. The port is read from SocketServer itself rather
-        // than typed here by hand - if it ever changes there, this stays correct
-        ServerAddress = $"tcp://127.0.0.1:{SocketServer.Port}";
+        // The address our socket server listens on (step 16.2: the address and the port come from appsettings.json,
+        // through SocketServer) - so this line always shows what the server really uses
+        var socketServer = _services.GetRequiredService<SocketServer>();
+        ServerAddress = $"tcp://{socketServer.ListenAddress}:{socketServer.Port}";
 
         // Fire-and-forget: loads the tables the moment the window is created, without making the
         // constructor itself async (constructors can't be async in C#)
@@ -119,6 +122,17 @@ public class DashboardViewModel : ObservableObject
     public bool IsDatabaseOk => _databaseOk == true;
     public bool IsDatabaseDown => _databaseOk == false;   // true only after a check that failed (null = not checked yet)
 
+    // Step 16.1: "Listening on port 9000" / "Stopped: Port 9000 is already in use..." - refreshed every second
+    public string SocketStatus
+    {
+        get => _socketStatus;
+        private set => SetProperty(ref _socketStatus, value);   // store the new value and tell the screen it changed
+    }
+
+    // Step 16.1: the colour of the socket status - green while listening, red otherwise
+    public bool IsSocketOk => _socketOk;
+    public bool IsSocketDown => !_socketOk;
+
     // Both numbers are calculated in LoadUsersAsync from the Users table
     public int TotalUsers
     {
@@ -172,6 +186,19 @@ public class DashboardViewModel : ObservableObject
             // Dequeue = remove the oldest time
             _requestTimes.Dequeue();
         }
+        // Step 16.1: is the socket server really accepting clients? It runs on another thread and only writes two
+        // "volatile" fields; this tick (on the UI thread) reads them and shows the result
+        var socketServer = _services.GetRequiredService<SocketServer>();
+        _socketOk = socketServer.IsListening;
+
+        // Three cases: listening / failed (with the reason) / stopped without a failure (shutting down, or still starting)
+        SocketStatus = socketServer.IsListening ? $"Listening on port {socketServer.Port} ({socketServer.ActiveConnections} of {socketServer.MaxConnections} connections open)"
+            : socketServer.FailureMessage is { } reason ? $"Stopped: {reason}"
+            : "Not listening";
+
+        // These two have no setter of their own, so the screen is told by hand that they may have changed
+        OnPropertyChanged(nameof(IsSocketOk));
+        OnPropertyChanged(nameof(IsSocketDown));
 
         // What is left in the queue is the number of requests of the last hour
         RequestsLastHour = _requestTimes.Count;   // how many requests are left in the last hour

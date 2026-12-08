@@ -12,6 +12,13 @@ namespace NetSim.Server.Services;   // the namespace = the "address" of the clas
 // The token says who the user is; our signature on it proves that we wrote it and nobody changed it
 public class TokenService
 {
+    // Step 16.6: the name of the claim (a "detail" inside the token) that carries User.TokenVersion.
+    // "public const" = the router reads it by the same name, so the two can never spell it differently
+    public const string VersionClaim = "token_version";
+
+    // Step 16.6: how long a token is valid - a whole school day (it was 1 hour, so the autosave of anyone working
+    // longer started to fail). A long life is safe now, because TokenVersion can end any token at once
+    public static readonly TimeSpan Lifetime = TimeSpan.FromHours(8);
     // The server's settings; the secret signing key ("Jwt:Key") is read from here
     private readonly IConfiguration _config;
 
@@ -43,10 +50,11 @@ public class TokenService
                 new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),  // the user's id in our database
                 new Claim(ClaimTypes.Email, user.Email),                   // the user's email
                 new Claim(ClaimTypes.Role, user.Role),                     // "User" or "Admin"
+                new Claim(VersionClaim, user.TokenVersion.ToString()),     // step 16.6: the sign-in version, checked on every request
             }),
 
-            // The token stops being valid one hour from now; after that the user logs in again
-            Expires = DateTime.UtcNow.AddHours(1),
+            // The token stops being valid 8 hours from now (step 16.6); after that the user signs in again
+            Expires = DateTime.UtcNow.Add(Lifetime),
 
             // Sign with our key using HMAC-SHA256. Without the key nobody can produce a matching signature
             SigningCredentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256),
