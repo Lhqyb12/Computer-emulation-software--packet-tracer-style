@@ -123,6 +123,12 @@
           <!-- Step 12: one line that sums up the ports, e.g. "8 ports · 2 up · 5 down · 1 off · 6 free" (PortSummaryText) -->
           <TextBlock Text="{Binding PortSummaryText}" Classes="Caption" TextWrapping="Wrap" />
 
+          <!-- Step 17: this device sends a test message to everyone (broadcast) out of every connected port. Who receives it
+               appears in the workspace's status line (top toolbar) as the frames arrive -->
+          <Button Content="Send test message" Classes="Secondary" HorizontalAlignment="Left"
+                  Command="{Binding SendTestFrameCommand}"
+                  ToolTip.Tip="Send a test message to everyone - watch the status line to see who receives it" />
+
 
           <!-- Step 11: why turning a port on / off was refused - the red box, visible only while PortError has text
                (the same look as the name and IP errors) -->

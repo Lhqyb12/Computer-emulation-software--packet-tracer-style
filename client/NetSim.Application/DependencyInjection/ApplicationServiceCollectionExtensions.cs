@@ -34,6 +34,8 @@ public static class ApplicationServiceCollectionExtensions
         services.AddScoped<IDeviceService, DeviceService>();
         services.AddScoped<IConnectionService, ConnectionService>();
         services.AddScoped<INetworkSnapshotService, NetworkSnapshotService>();   // step 13: save / load the open network as JSON
+        services.AddScoped<ISimulationService, SimulationService>();             // step 17: the simulation, joined to the open network
+                                                                                 // (its SimulationEngine is registered in NetSim.App, which knows the UI thread)
 
         // Steps 4-5: what is selected on the canvas, and how the canvas is looked at (camera, grid, tool).
         // One per sign-in; both reset themselves when another network is opened

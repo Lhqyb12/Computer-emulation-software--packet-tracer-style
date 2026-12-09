@@ -1,4 +1,6 @@
 using NetSim.Core.Common;   // EntityId
+using NetSim.Core.Networking;   // NetworkInterface (step 17)
+using NetSim.Core.Simulation;   // EthernetFrame, IFrameContext (step 17)
 using System.Globalization;              // CultureInfo - numbers are written the same way on every computer
 using NetSim.Core.Common.Exceptions;     // DomainException
 
@@ -38,6 +40,38 @@ public class Switch : NetworkDevice
     //                so the Device Properties panel hides its IP SETTINGS section.
     // "override" = replaces NetworkDevice's default answer (true) - the only device kind that does
     public override bool CanHaveIPv4Address => false;
+
+    // Purpose:       What a switch does with a frame that reached it (step 17 - its own answer to NetworkDevice's
+    //                abstract ReceiveFrame).
+    // Precondition:  receives inPort - the port it arrived on; frame - the frame; context - what it may do with it.
+    // Postcondition: returns nothing. The frame was sent out of EVERY other port that is on and has a cable ("flooding");
+    //                when there is no such port, it was dropped. A switch never takes a frame for itself - it only passes
+    //                frames between the devices around it.
+    // Step 18 makes it smarter: it will LEARN which MAC address sits behind which port, and send a frame only out of the
+    // right port - flooding is what a switch does when it does not know yet (and always for broadcast)
+    protected internal override void ReceiveFrame(NetworkInterface inPort, EthernetFrame frame, IFrameContext context)
+    {
+        // Did the frame go out anywhere?
+        bool sent = false;
+
+        // Every port of this switch...
+        foreach (var port in Interfaces)
+        {
+            // ...except the one the frame came in on (sending it back there would only make a loop), and only ports that
+            // are turned on and have a cable plugged in
+            if (!ReferenceEquals(port, inPort) && port.IsEnabled && port.IsConnected)
+            {
+                context.Send(port, frame);   // out it goes
+                sent = true;
+            }
+        }
+
+        // No other port to send it to - the frame can't go anywhere
+        if (!sent)
+        {
+            context.Drop(inPort, frame, "the switch has no other connected port");
+        }
+    }
 
     // ----- The switch's own settings (step 13) -----
 

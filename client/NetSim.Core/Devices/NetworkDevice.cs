@@ -1,6 +1,7 @@
 using NetSim.Core.Common;              // EntityId, Guard
 using NetSim.Core.Common.Exceptions;   // DomainException
 using NetSim.Core.Networking;          // NetworkInterface, InterfaceType
+using NetSim.Core.Simulation;          // EthernetFrame, IFrameContext (step 17)
 
 namespace NetSim.Core.Devices;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
 
@@ -77,6 +78,21 @@ public abstract class NetworkDevice
     // Postcondition: returns false here; EndDevice (PC, laptop, server) overrides it to true. A router does not need one
     //                - it IS the gateway of the others - and a switch has no addresses at all.
     public virtual bool UsesDefaultGateway => false;
+
+    // ----- Receiving a frame (step 17 - the heart of the simulation) -----
+
+    // Purpose:       What this device does with a frame that arrived on one of its ports.
+    // Precondition:  receives inPort - the port the frame arrived on (one of this device's ports); frame - the frame;
+    //                context - what the device may do with it (send it on, take it, drop it). Called ONLY by the
+    //                simulation engine, on the UI thread.
+    // Postcondition: returns nothing - the device told the context what it decided.
+    // 🧩 "abstract" = NetworkDevice gives NO answer: every kind of device MUST decide for itself, and the build fails if
+    // one forgets. This is POLYMORPHISM where it matters most - the engine calls "device.ReceiveFrame(...)" for ANY device,
+    // never asking "is it a switch? a router?", and each kind answers in its own way:
+    //   an end device takes frames meant for it and drops the rest; a switch passes frames on to its other ports;
+    //   a router takes only frames addressed to its own port (and routes them on in step 21).
+    // "protected internal" = the device kinds override it, and only code inside NetSim.Core (the engine) may call it
+    protected internal abstract void ReceiveFrame(NetworkInterface inPort, EthernetFrame frame, IFrameContext context);
 
     // ----- Each kind of device saves its own special settings (step 13 - polymorphism) -----
 

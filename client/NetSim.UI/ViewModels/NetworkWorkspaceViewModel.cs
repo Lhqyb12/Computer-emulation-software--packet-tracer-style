@@ -27,11 +27,16 @@ public partial class NetworkWorkspaceViewModel : ViewModelBase, INavigationAware
     private readonly IProjectService _projectService;         // step 15: saves / reloads the project and its network
     private readonly IDialogService _dialogService;           // step 15: asks "are you sure?" before a reload
     private readonly IAutosaveStatus _autosaveStatus;         // step 15: news from the autosave thread
+    private readonly ISimulationService _simulation;          // step 17: the simulation clock and its news
 
     // A short line in the toolbar that says what the last Save / Reload / autosave did (e.g. "Saved at 14:05:12").
     // [ObservableProperty] = CommunityToolkit writes a public "SnapshotStatusText" property that tells the screen when it changes
     [ObservableProperty]
     private string? _snapshotStatusText;
+
+    // Step 17: what the simulation did last, e.g. "PC2 received: Test message from PC1" (shown next to Play / Pause)
+    [ObservableProperty]
+    private string? _simulationStatusText;
 
     // Purpose:       Builds the screen, and starts listening to "the open project changed", to the canvas's
     //                "show the properties of this device", and to the autosave's news (step 15).
@@ -39,6 +44,7 @@ public partial class NetworkWorkspaceViewModel : ViewModelBase, INavigationAware
     //                deviceProperties - the Device Properties panel (step 9); applicationState - which project is open;
     //                projectService - saves / reloads the project and its network (step 15);
     //                dialogService - the "are you sure?" window (step 15); autosaveStatus - the autosave's news (step 15);
+    //                simulation - the simulation clock and its news (step 17);
     //                navigationService - moving between screens (all passed in by the DI container; none may be null).
     // Postcondition: returns nothing (a constructor) - the screen holds the three panels and listens to the three events
     //                until it is left.
@@ -50,6 +56,7 @@ public partial class NetworkWorkspaceViewModel : ViewModelBase, INavigationAware
         IProjectService projectService,
         IDialogService dialogService,
         IAutosaveStatus autosaveStatus,
+        ISimulationService simulation,
         INavigationService navigationService)
     {
         DeviceLibrary = deviceLibrary;            // keep the Device Library panel
@@ -60,17 +67,37 @@ public partial class NetworkWorkspaceViewModel : ViewModelBase, INavigationAware
         _projectService = projectService;         // step 15: keep the project service
         _dialogService = dialogService;           // step 15: keep the dialog service
         _autosaveStatus = autosaveStatus;         // step 15: keep the autosave's news
+        _simulation = simulation;                 // step 17: keep the simulation
 
         // "+=" = when the event is raised, run the named method on the right.
         // A NAMED method (not a small inline function) so it can be removed again with "-=" in OnNavigatedFrom
         _applicationState.CurrentProjectChanged += OnCurrentProjectChanged;      // a project opened / closed
         Canvas.DevicePropertiesRequested += OnDevicePropertiesRequested;          // step 9: a double-click on a device
         _autosaveStatus.StatusChanged += OnAutosaveStatusChanged;                 // step 15: the autosave tried to save
+        _simulation.ActivityReported += OnSimulationActivity;                     // step 17: a frame arrived or was dropped
+        _simulation.RunningChanged += OnSimulationRunningChanged;                 // step 17: Play / Pause was pressed
     }
 
     // Is a project open? false = the screen shows "No project is currently open" instead of the workspace.
     // "=>" = computed every time it is read; "is not null" = there IS an open project
     public bool HasCurrentProject => _applicationState.CurrentProject is not null;
+
+    // Step 17: is the simulation clock ticking? The Play / Pause button shows it (pressed = running)
+    public bool IsSimulationRunning => _simulation.IsRunning;
+
+    // Purpose:       Step 17 - the toolbar's Play / Pause button: pauses a running simulation, or lets a paused one go on.
+    // Precondition:  receives nothing.
+    // Postcondition: returns nothing - the clock runs or is paused (RunningChanged then refreshes the button).
+    // [RelayCommand] = CommunityToolkit makes "ToggleSimulationCommand", which the button calls
+    [RelayCommand]
+    private void ToggleSimulation()
+    {
+        // "if running -> pause, otherwise -> start"
+        if (_simulation.IsRunning)
+            _simulation.Pause();
+        else
+            _simulation.Start();
+    }
 
     // The Device Library panel on the left side. The view shows it with DeviceLibraryView. Only "get" = never replaced
     public DeviceLibraryViewModel DeviceLibrary { get; }
@@ -154,6 +181,8 @@ public partial class NetworkWorkspaceViewModel : ViewModelBase, INavigationAware
         _applicationState.CurrentProjectChanged -= OnCurrentProjectChanged;    // "-=" = stop listening to "project changed"
         Canvas.DevicePropertiesRequested -= OnDevicePropertiesRequested;        // step 9: stop listening to the canvas's double-clicks
         _autosaveStatus.StatusChanged -= OnAutosaveStatusChanged;               // step 15: stop listening to the autosave
+        _simulation.ActivityReported -= OnSimulationActivity;                   // step 17: and to the simulation
+        _simulation.RunningChanged -= OnSimulationRunningChanged;
         Canvas.Detach();                                                       // the canvas stops listening to its states
         DeviceProperties.Detach();                                             // step 9: and so does the properties panel
     }
@@ -173,6 +202,17 @@ public partial class NetworkWorkspaceViewModel : ViewModelBase, INavigationAware
     //                (the autosave posts it there), so it may change the screen directly.
     // Postcondition: returns nothing - the status line shows the text.
     private void OnAutosaveStatusChanged(object? sender, string text) => SnapshotStatusText = text;
+
+    // Purpose:       Step 17 - shows what the simulation did last in its status line.
+    // Precondition:  receives sender (not used); text - e.g. "PC2 received: Test message from PC1". Always on the UI thread
+    //                (the engine hands its work to the UI thread), so it may change the screen directly.
+    // Postcondition: returns nothing - the simulation status line shows the text.
+    private void OnSimulationActivity(object? sender, string text) => SimulationStatusText = text;
+
+    // Purpose:       Step 17 - Play / Pause was pressed: refresh the button.
+    // Precondition:  receives sender, e - the event's values (not used).
+    // Postcondition: returns nothing - the screen read IsSimulationRunning again.
+    private void OnSimulationRunningChanged(object? sender, EventArgs e) => OnPropertyChanged(nameof(IsSimulationRunning));
 
     // Purpose:       Step 9 - runs when the canvas asks for a device's properties (the user double-clicked it).
     // Precondition:  receives sender - who raised it (the canvas view model, not used); device - the double-clicked device.

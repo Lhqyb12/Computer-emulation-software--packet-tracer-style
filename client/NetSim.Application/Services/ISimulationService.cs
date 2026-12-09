@@ -1,0 +1,37 @@
+using System;                      // EventHandler
+using NetSim.Application.Common;   // OperationResult - a "success / failure + why" answer
+using NetSim.Core.Devices;         // NetworkDevice
+
+namespace NetSim.Application.Services;   // the "address" of this file: the Services part of the Application layer
+
+// Step 17: the simulation, as the screens see it - start / pause the clock, send a test message, and hear what happened.
+// The engine itself (frames, clock thread, queue) lives in NetSim.Core; this service joins it to the OPEN network.
+// "interface" = a list of WHAT can be done, without HOW (SimulationService does the work)
+public interface ISimulationService
+{
+    // true while the simulation clock is ticking
+    bool IsRunning { get; }
+
+    // Purpose:       Starts the simulation clock (or lets a paused one go on).
+    // Precondition:  receives nothing.
+    // Postcondition: returns nothing - frames move again; RunningChanged was raised.
+    void Start();
+
+    // Purpose:       Pauses the simulation clock. Frames on the cables wait where they are.
+    // Precondition:  receives nothing.
+    // Postcondition: returns nothing - nothing moves until Start; RunningChanged was raised.
+    void Pause();
+
+    // Raised after Start or Pause, so a Play / Pause button can show the right state
+    event EventHandler? RunningChanged;
+
+    // Purpose:       Sends a test message from a device to everyone (broadcast), out of every port that is on and has a cable.
+    // Precondition:  receives device - a device of the open network.
+    // Postcondition: returns Success when at least one frame went out (ActivityReported will tell who received it);
+    //                Failure with the reason when the device is not in the open network or has no connected port.
+    OperationResult SendTestFrame(NetworkDevice device);
+
+    // Raised (always on the UI thread) with one short line for every frame that reached a device or was dropped,
+    // e.g. "PC2 received: Test message from PC1" or "PC3 dropped a frame: not addressed to this device"
+    event EventHandler<string>? ActivityReported;
+}

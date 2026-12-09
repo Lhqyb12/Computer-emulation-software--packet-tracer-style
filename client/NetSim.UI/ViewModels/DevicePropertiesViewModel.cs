@@ -27,6 +27,7 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
     private readonly IDeviceService _deviceService;           // renames the device (and marks the project unsaved)
     private readonly IConnectionService _connectionService;   // tells us when a cable is added / removed
     private readonly ICanvasItemsState _itemsState;           // tells us when a device is renamed / removed
+    private readonly ISimulationService _simulation;          // step 17: sends the test message
 
     // The device whose properties are shown, or null when the panel is closed
     private NetworkDevice? _device;
@@ -105,25 +106,29 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
 
     // Purpose:       Builds the panel (closed) and starts listening to the changes that may affect the device it shows.
     // Precondition:  receives applicationState - the open network; deviceService - renames devices;
-    //                connectionService - tells when cables change; itemsState - tells when devices change
+    //                connectionService - tells when cables change; itemsState - tells when devices change;
+    //                simulation - sends the test message (step 17)
     //                (all passed in by the DI container; none may be null).
     // Postcondition: returns nothing (a constructor) - the panel is closed and listens to the three events until Detach().
     public DevicePropertiesViewModel(
         IApplicationState applicationState,
         IDeviceService deviceService,
         IConnectionService connectionService,
-        ICanvasItemsState itemsState)
+        ICanvasItemsState itemsState,
+        ISimulationService simulation)
     {
-        // If any of the four is missing (null), stop right away with a clear error
+        // If any of them is missing (null), stop right away with a clear error
         ArgumentNullException.ThrowIfNull(applicationState);
         ArgumentNullException.ThrowIfNull(deviceService);
         ArgumentNullException.ThrowIfNull(connectionService);
         ArgumentNullException.ThrowIfNull(itemsState);
+        ArgumentNullException.ThrowIfNull(simulation);   // step 17
 
         _applicationState = applicationState;     // keep the open network
         _deviceService = deviceService;           // keep the device rules
         _connectionService = connectionService;   // keep the cable rules
         _itemsState = itemsState;                 // keep the canvas positions
+        _simulation = simulation;                 // step 17: keep the simulation
 
         // "+=" = start listening. Each event runs the named method below
         _applicationState.CurrentNetworkChanged += OnCurrentNetworkChanged;   // another project opened / closed -> close the panel
@@ -316,6 +321,24 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         var result = _deviceService.SetInterfaceEnabled(port.Interface, !port.IsEnabled);
 
         // "a ? b : c" = success -> no error; failure -> the service's message
+        PortError = result.IsSuccess ? null : result.ErrorMessage;
+    }
+
+    // Purpose:       Step 17 - the "Send test message" button: the shown device sends a test message to everyone
+    //                (broadcast), out of every port that is on and has a cable.
+    // Precondition:  receives nothing. A device should be shown.
+    // Postcondition: returns nothing. The frames are on their way - who receives them appears in the workspace's status
+    //                line as they arrive; or PortError says why nothing could be sent (e.g. no cable).
+    // [RelayCommand] = CommunityToolkit makes "SendTestFrameCommand", which the button calls
+    [RelayCommand]
+    private void SendTestFrame()
+    {
+        // No device is shown - nothing to send from
+        if (_device is null)
+            return;
+
+        // Ask the simulation to send it, and show why when it can't ("? :" = success -> no error; failure -> the reason)
+        var result = _simulation.SendTestFrame(_device);
         PortError = result.IsSuccess ? null : result.ErrorMessage;
     }
     

@@ -84,6 +84,14 @@ public static class NetworkSnapshotReader
             // Add the port to the device (checks that the name is not empty and not used twice)
             var port = device.AddInterface(portSnapshot.Name, portSnapshot.InterfaceType);
 
+            // Step 17: put back the saved MAC address (AddInterface gave the port a new random one).
+            // "MacAddress.Parse" = text -> address; it throws DomainException when the text is not a MAC address.
+            // A save from before step 17 has none - then the port simply keeps its new random address
+            if (portSnapshot.MacAddress is { } macText)
+            {
+                port.SetMacAddress(MacAddress.Parse(macText));
+            }
+
             // The address: only when BOTH the address and the prefix were saved.
             // "is { } x" = it is not null - keep the value in x
             if (portSnapshot.IPv4Address is { } addressText && portSnapshot.PrefixLength is { } prefixLength)

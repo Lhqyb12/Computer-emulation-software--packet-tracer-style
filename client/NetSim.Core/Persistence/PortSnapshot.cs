@@ -25,4 +25,9 @@ public sealed class PortSnapshot
 
     // The default gateway as text, e.g. "192.168.1.1". null when none is set
     public string? DefaultGateway { get; init; }
+
+    // Step 17: the port's MAC (physical) address as text, e.g. "02:1A:2B:3C:4D:5E". Saved so a port keeps the SAME
+    // address after loading - the simulation sends frames to MAC addresses, and the switches learn them (step 18).
+    // null = a port with no MAC address (Serial), or a save from before step 17 (then the port keeps its new random one)
+    public string? MacAddress { get; init; }
 }

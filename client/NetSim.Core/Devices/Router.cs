@@ -1,4 +1,6 @@
-using NetSim.Core.Common;   // EntityId
+using NetSim.Core.Common;       // EntityId
+using NetSim.Core.Networking;   // NetworkInterface (step 17)
+using NetSim.Core.Simulation;   // EthernetFrame, IFrameContext (step 17)
 
 namespace NetSim.Core.Devices;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
 
@@ -31,6 +33,28 @@ public class Router : NetworkDevice
     // the gateway of the others), so it keeps NetworkDevice's answers to both
     public override string RoleDescription =>
         "Router - connects different networks and passes data between them. It is the default gateway of the devices in each network.";
+
+    // Purpose:       What a router does with a frame that reached it (step 17 - its own answer to NetworkDevice's
+    //                abstract ReceiveFrame).
+    // Precondition:  receives inPort - the port it arrived on; frame - the frame; context - what it may do with it.
+    // Postcondition: returns nothing. The frame is taken when it is addressed to THIS port's MAC address or to everyone
+    //                (broadcast); otherwise it is dropped.
+    // Unlike a switch, a router NEVER floods a frame to its other ports - and it does not pass on broadcasts at all: that
+    // is exactly what separates two networks. In step 21 it will look inside the frames it takes (the IP packet) and send
+    // them on towards another network - in a NEW frame, with new MAC addresses
+    protected internal override void ReceiveFrame(NetworkInterface inPort, EthernetFrame frame, IFrameContext context)
+    {
+        // For everyone, or for this very port -> take it
+        if (frame.IsBroadcast || frame.Destination == inPort.MacAddress)
+        {
+            context.Accept(inPort, frame);
+        }
+        // For another device -> not the router's business
+        else
+        {
+            context.Drop(inPort, frame, "not addressed to this router port");
+        }
+    }
 
     // ----- The router's own settings (step 13) -----
 

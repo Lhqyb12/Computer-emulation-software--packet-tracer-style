@@ -7,6 +7,8 @@ using NetSim.Application.Services;               // IClassroomService
 using NetSim.UI.DependencyInjection;             // AddUIServices
 using NetSim.App.Services;                       // NetworkAutosaveService (step 15)
 using NetSim.Application.State;                  // IAutosaveStatus (step 15.6)
+using NetSim.Core.Simulation;                     // SimulationEngine (step 17)
+using Avalonia.Threading;                         // Dispatcher - the engine hands its work to the UI thread (step 17)
 
 namespace NetSim.App.Composition;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
 
@@ -56,6 +58,12 @@ public static class CompositionRoot
         // workspace screen (NetSim.UI) listens to its news through this interface. "sp => ..." = how to build it:
         // take the one that already exists in this box, instead of building a second autosave
         services.AddScoped<IAutosaveStatus>(sp => sp.GetRequiredService<NetworkAutosaveService>());
+
+        // Step 17: the simulation engine - one per sign-in (Scoped), so sign-out (which disposes the box) stops its clock
+        // thread. It is built HERE, in NetSim.App, because only this layer knows Avalonia: the engine's clock thread hands
+        // every frame to the UI thread through Dispatcher.UIThread.Post - the only thread that may touch the network.
+        // "_ => new ...(...)" = how to build it (it needs this one setting, so it can't be built automatically)
+        services.AddScoped(_ => new SimulationEngine(action => Dispatcher.UIThread.Post(action)));
 
         // "Whoever asks for IClassroomService gets a ServerClassroomService": the classes, and their rules,
         // live on the server. Scoped for the same reason as above - it needs ICurrentUser's token.

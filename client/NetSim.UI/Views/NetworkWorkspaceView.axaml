@@ -114,6 +114,21 @@
 
           <!-- What the last Save / Reload / autosave did, e.g. "Autosaved at 14:05:12 (85 ms)" -->
           <TextBlock Text="{Binding SnapshotStatusText}" Classes="Caption" VerticalAlignment="Center" Margin="8,0,0,0" />
+
+          <Rectangle Classes="ToolbarSeparator" />
+
+          <!-- Step 17: the simulation clock. Pressed (IsChecked) = running; a click pauses it or lets it go on.
+               The icon shows what a click will DO: Pause while running, Play while paused -->
+          <ToggleButton Classes="ToolbarButton" IsChecked="{Binding IsSimulationRunning, Mode=OneWay}"
+                        Command="{Binding ToggleSimulationCommand}" ToolTip.Tip="Pause / run the simulation">
+            <Panel>
+              <PathIcon Data="{StaticResource Icon.Pause}" Classes="SM" IsVisible="{Binding IsSimulationRunning}" />
+              <PathIcon Data="{StaticResource Icon.Play}" Classes="SM" IsVisible="{Binding !IsSimulationRunning}" />
+            </Panel>
+          </ToggleButton>
+
+          <!-- Step 17: what the simulation did last, e.g. "PC2 received: Test message from PC1" -->
+          <TextBlock Text="{Binding SimulationStatusText}" Classes="Caption" VerticalAlignment="Center" Margin="8,0,0,0" />
         </StackPanel>
       </Border>
 

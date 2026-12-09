@@ -5,6 +5,7 @@ using NetSim.Application.State;                    // ICurrentUser - who is sign
 using NetSim.UI.ViewModels;                        // ShellViewModel - the signed-in simulator workspace, ported from NetSim.UI
 using NetSim.App.Services;                         // NetworkAutosaveService (step 15), AuthApiClient.SessionEnded (step 16.6)
 using Avalonia.Threading;                          // Dispatcher - runs code on the UI thread (step 16.6)
+using NetSim.Application.Services;                 // ISimulationService - the simulation clock is started here (step 17)
 
 
 namespace NetSim.App.ViewModels;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
@@ -267,6 +268,10 @@ public sealed class MainWindowViewModel : ViewModelBase
             // Step 15: start the autosave thread of this sign-in. It belongs to the box, so sign-out (which disposes
             // the box) stops it
             _workspaceScope.ServiceProvider.GetRequiredService<NetworkAutosaveService>().Start();
+
+            // Step 17: start the simulation clock of this sign-in (its own thread). Like the autosave, it belongs to the
+            // box, so sign-out stops it. The toolbar's Play / Pause button pauses and resumes it
+            _workspaceScope.ServiceProvider.GetRequiredService<ISimulationService>().Start();
 
         }
 

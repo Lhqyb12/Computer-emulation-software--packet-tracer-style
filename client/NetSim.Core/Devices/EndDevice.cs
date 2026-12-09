@@ -1,4 +1,6 @@
-using NetSim.Core.Common;   // EntityId
+using NetSim.Core.Common;       // EntityId
+using NetSim.Core.Networking;   // NetworkInterface (step 17)
+using NetSim.Core.Simulation;   // EthernetFrame, IFrameContext (step 17)
 
 namespace NetSim.Core.Devices;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
 
@@ -30,4 +32,27 @@ public abstract class EndDevice : NetworkDevice
     // "override" = replaces NetworkDevice's answer (false). "sealed" = Pc, Laptop and Server may NOT change it again -
     // every end device uses a gateway, so the answer is decided once, here, for all three
     public sealed override bool UsesDefaultGateway => true;
+
+    // Purpose:       What an end device (PC, laptop, server) does with a frame that reached it (step 17 - its own answer
+    //                to NetworkDevice's abstract ReceiveFrame).
+    // Precondition:  receives inPort - the port it arrived on; frame - the frame; context - what it may do with it.
+    // Postcondition: returns nothing. The frame is taken when it is meant for this port (its MAC address) or for
+    //                everyone (broadcast); otherwise it is dropped. An end device NEVER passes a frame on - it is the end
+    //                of the road.
+    // Why drop and not just ignore: a real network card does exactly this in hardware - it reads the destination address
+    // first, and throws away frames that are not for it (they reach it e.g. when a switch does not know the way yet).
+    // "sealed override" = the answer for all three end devices, decided once here - Pc, Laptop and Server can't change it
+    protected internal sealed override void ReceiveFrame(NetworkInterface inPort, EthernetFrame frame, IFrameContext context)
+    {
+        // For everyone, or for this very port -> take it
+        if (frame.IsBroadcast || frame.Destination == inPort.MacAddress)
+        {
+            context.Accept(inPort, frame);
+        }
+        // For some other device -> throw it away
+        else
+        {
+            context.Drop(inPort, frame, "not addressed to this device");
+        }
+    }
 }

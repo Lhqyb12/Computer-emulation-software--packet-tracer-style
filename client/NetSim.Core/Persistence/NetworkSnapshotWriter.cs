@@ -90,6 +90,9 @@ public static class NetworkSnapshotWriter
 
             // The gateway as text, or null when there is none
             DefaultGateway = port.IPv4DefaultGateway?.ToString(),
+
+            // Step 17: the MAC address as text ("02:1A:..."), or null when the port has none
+            MacAddress = port.MacAddress?.ToString(),
         };
     }
 
