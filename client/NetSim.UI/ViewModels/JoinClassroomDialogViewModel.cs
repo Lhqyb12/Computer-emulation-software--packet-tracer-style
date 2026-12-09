@@ -10,7 +10,7 @@ namespace NetSim.UI.ViewModels;   // the namespace = the "address" of the classe
 // IClassroomService.JoinClassroom after the dialog closes
 public partial class JoinClassroomDialogViewModel : ViewModelBase
 {
-    // The same length as ClassroomService.JoinCodeLength
+    // The same length as the server's ClassroomStoreService.JoinCodeLength (the server checks it again)
     private const int JoinCodeLength = 6;
 
     private readonly Action<string> _onJoin;     // called with the code when "Join" is pressed

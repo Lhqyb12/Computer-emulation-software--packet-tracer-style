@@ -47,13 +47,10 @@
                     </Border>
                     <TextBlock Text="NetSim" Classes="logo" VerticalAlignment="Center" />
                 </StackPanel>
-                <!-- Right: who is signed in, and the two buttons -->
+                <!-- Right: who is signed in, and the Sign out button (step 16.7: the admin-only "Manage users" button is gone) -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                     <!-- The email of the signed-in user -->
                     <TextBlock Classes="hint" VerticalAlignment="Center" Text="{Binding SignedInEmail}" />
-                    <!-- Opens the user management screen. Shown only to admins (IsAdmin) -->
-                    <Button Classes="ghost" Content="Manage users" Command="{Binding ManageUsersCommand}"
-                            IsVisible="{Binding IsAdmin}" />
                     <!-- Signs out and returns to the login screen -->
                     <Button Classes="ghost" Content="Sign out" Command="{Binding SignOutCommand}" />
                 </StackPanel>

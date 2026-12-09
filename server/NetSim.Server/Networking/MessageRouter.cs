@@ -121,7 +121,7 @@ public class MessageRouter
         // "response is X { Success: true }" = the answer is of class X and its Success field is true
         // Every kind of answer counts - before, the project answers were missing here, so a successful
         // project request was logged as "refused"
-        bool success = response is AuthResponse { Success: true } or UsersResponse { Success: true }
+        bool success = response is AuthResponse { Success: true }
             or ProjectResponse { Success: true } or ProjectListResponse { Success: true }
             or ClassroomResponse { Success: true } or ClassroomListResponse { Success: true }
             or NetworkResponse { Success: true };   // step 14: save-network / get-network
@@ -141,7 +141,8 @@ public class MessageRouter
 
     // Purpose: Picks the action by the message type and calls the matching service method.
     // Input:   request - the parsed message (type, token, data); services - this request's fresh services.
-    // Output:  the answer object (AuthResponse or UsersResponse); a failed AuthResponse for an unknown type or no permission.
+    // Output:  the answer object (AuthResponse, ProjectResponse, ClassroomResponse, NetworkResponse...); a failed
+    //          AuthResponse for an unknown type or no permission.
     // The routing itself: which action does this message ask for?
     // services = the fresh set of services that HandleAsync opened for this request
     private static async Task<object> RouteAsync(RequestMessage request, IServiceProvider services)
@@ -182,45 +183,12 @@ public class MessageRouter
                 var google = request.Data.Deserialize<GoogleLoginRequest>(JsonOptions)!;   // the data -> a GoogleLoginRequest
                 return await auth.GoogleLoginAsync(google);   // check Google's token, and return the answer
 
-            // The list of all users - for admins only
-            case "get-users":
-            {
-                // Check the token. null = not an admin
-                ClaimsIdentity? admin = await RequireAdminAsync(services, request);
-                if (admin is null)   // not a valid admin token
-                {
-                    return Fail("Not authorized.");   // refuse
-                }
+            // Step 16.7: there are no "get-users" / "delete-user" messages any more. There is no admin account - the only
+            // admin is whoever runs the server, and they manage users in the server's own window (the dashboard), which
+            // no client can reach. Fewer messages = fewer doors for an attacker. A client that still sends them gets
+            // "Unknown message type." from the default case below
 
-                // Read all the users from the database and return them
-                var users = services.GetRequiredService<UserService>();   // the user service of this request
-                return new UsersResponse { Success = true, Users = await users.GetAllAsync() };   // success, with every user
-            }
-
-            // Deleting one user - for admins only
-            case "delete-user":
-            {
-                // Check the token. null = not an admin
-                ClaimsIdentity? admin = await RequireAdminAsync(services, request);
-                if (admin is null)   // not a valid admin token
-                {
-                    return Fail("Not authorized.");   // refuse
-                }
-
-                // The data holds the id of the user to delete
-                var delete = request.Data.Deserialize<DeleteUserRequest>(JsonOptions)!;
-                var users = services.GetRequiredService<UserService>();   // the user service of this request
-
-                // Who is asking is read from the verified token, not from the message's data.
-                // "?.Value" = the value of the claim, or null if the token has no such claim
-                string? callerId = admin.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-                string? adminEmail = admin.FindFirst(ClaimTypes.Email)?.Value;   // the admin's email, from the token
-
-                // Delete the user (UserService refuses if an admin tries to delete themselves).
-                // The last argument is the "who deleted" text for the security log
-                return await users.DeleteAsync(delete.Id, callerId, $"admin {adminEmail}");
-            }
-                        // The signed-in user's own projects - any signed-in user, not only admins
+            // The signed-in user's own projects - any signed-in user
             case "get-projects":
             {
                 // Check the token. null = not a valid, existing user
@@ -428,66 +396,18 @@ public class MessageRouter
         }
     }
 
-    // Purpose: Checks that the request carries a valid token that belongs to an admin, and logs refusals.
-    // Input:   services - this request's services; request - the message with its token.
-    // Output:  the admin's identity (ClaimsIdentity), or null if the request must be refused.
-    // The gate in front of every admin action. Returns the admin's identity, or null if the request
-    // must be refused. This replaces [Authorize(Roles = "Admin")] and the JWT middleware of ASP.NET
-    private static async Task<ClaimsIdentity?> RequireAdminAsync(IServiceProvider services, RequestMessage request)
-    {
-        // The two services this check needs
-        var tokens = services.GetRequiredService<TokenService>();
-        var security = services.GetRequiredService<SecurityLog>();   // the security log, to record refusals
-
-        // Step 1 - authentication: is the token real? (signed by us, not edited, not expired)
-        ClaimsIdentity? identity = await tokens.ValidateTokenAsync(request.Token);
-
-        // null = the token failed the check
-        if (identity is null)   // the token is missing, fake, changed or expired
-        {
-            // Choose the text for the security log: no token at all, or a bad one
-            string reason = string.IsNullOrWhiteSpace(request.Token)   // pick the reason for the log:
-                ? "No token was sent"   // no token at all
-                : "The token is not valid or has expired";   // a bad or old token
-
-            // Write it to the security log. null = we do not know who this was
-            await security.RecordAsync("Unauthorized request", null, $"{request.Type} - {reason}");   // record the refusal (no email - there is no identity)
-            return null;   // null = refuse the request
-        }
-
-        // Step 2 - authorization: the token is real, so we know who this is. Are they an admin?
-        string? role = identity.FindFirst(ClaimTypes.Role)?.Value;
-
-        // A real user, but not an admin
-        if (role != "Admin")
-        {
-            // Write who tried, and what they tried, to the security log
-            string? email = identity.FindFirst(ClaimTypes.Email)?.Value;
-            await security.RecordAsync("Access denied", email, $"Role '{role}' tried {request.Type}");   // record: a non-admin tried an admin action
-            return null;   // null = refuse the request
-        }
-        // Step 16.6: the same account and session checks as every other signed-in action - the account still exists,
-        // and this token is from its CURRENT sign-in (an admin who signed in elsewhere is ended here too)
-        if (await RequireUserAsync(services, request) is null)
-            return null;   // null = refuse the request (RequireUserAsync already wrote the reason to the security log)
-            
-        // A verified admin
-        return identity;
-    }
-
     // Purpose: Checks that the request carries a valid token of a user that still exists, and logs refusals.
     // Input:   services - this request's services; request - the message with its token.
     // Output:  the user's id and email, or null if the request must be refused.
-    // The gate in front of every project action. Based on RequireAdminAsync above, but any role may pass
-    // (projects belong to every user, not only to admins), plus two checks of its own
+    // The gate in front of every signed-in action (projects, networks, classes). Since step 16.7 it is the ONLY gate:
+    // there are no admin-only messages - every user has the same rights, and each action checks ownership itself
     private static async Task<(int UserId, string? Email)?> RequireUserAsync(IServiceProvider services, RequestMessage request)
     {
         // The two services this check needs
         var tokens = services.GetRequiredService<TokenService>();
         var security = services.GetRequiredService<SecurityLog>();   // the security log, to record refusals
 
-        // Step 1 - authentication: is the token real? (signed by us, not edited, not expired) -
-        // exactly the same check as in RequireAdminAsync
+        // Step 1 - authentication: is the token real? (signed by us, not edited, not expired)
         ClaimsIdentity? identity = await tokens.ValidateTokenAsync(request.Token);
         if (identity is null)   // the token is missing, fake, changed or expired
         {

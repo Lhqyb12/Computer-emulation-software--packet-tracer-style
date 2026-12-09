@@ -25,7 +25,7 @@ public class SessionTests
     private static (MessageRouter Router, ServiceProvider Provider) CreateServer()
     {
         IConfiguration config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["Jwt:Key"] = "test-only-key-that-is-long-enough-1234567890" })
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Jwt:Key"] = TestSecrets.JwtKey, ["Security:Pepper"] = TestSecrets.Pepper })
             .Build();
 
         string databaseName = Guid.NewGuid().ToString();   // chosen once - every scope shares this one database
@@ -47,7 +47,7 @@ public class SessionTests
         using (var scope = provider.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            db.Users.Add(new User { Id = 1, Username = "lea", Email = Email, PasswordHash = PasswordHasher.Hash(Password), EmailVerified = true });
+            db.Users.Add(new User { Id = 1, Username = "lea", Email = Email, PasswordHash = TestSecrets.LegacyHash(Password), EmailVerified = true });
             db.SaveChanges();
         }
 
@@ -119,7 +119,7 @@ public class SessionTests
             {
                 var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
                 var user = await db.Users.SingleAsync(u => u.Id == 1);
-                user.ResetCodeHash = PasswordHasher.Hash("123456");
+                user.ResetCodeHash = TestSecrets.LegacyHash("123456");
                 user.ResetCodeExpiresAt = DateTime.UtcNow.AddMinutes(10);
                 await db.SaveChangesAsync();
             }
@@ -140,7 +140,7 @@ public class SessionTests
     public void A_token_lives_eight_hours()
     {
         IConfiguration config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["Jwt:Key"] = "test-only-key-that-is-long-enough-1234567890" })
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Jwt:Key"] = TestSecrets.JwtKey, ["Security:Pepper"] = TestSecrets.Pepper })
             .Build();
         string token = new TokenService(config).CreateToken(new User { Id = 1, Email = Email, Role = "User" });
 

@@ -11,6 +11,11 @@ public static class PasswordPolicy
     // and so it can also be reused inside the error message itself ($"...{MinLength}...") without duplicating the number
     public const int MinLength = 8;
 
+    // Step 16.8: the longest password accepted. A real password is far shorter; without a limit, someone could send a
+    // password of millions of characters, and every check of it (100,000 rounds of PBKDF2) would cost the server work.
+    // Sign-in uses the same limit: a longer password is refused before any hashing
+    public const int MaxLength = 128;
+
     // Purpose: Checks a password against the password rules.
     // Input:   password - the password to check; username - the user's name (the password must not contain it).
     // Output:  null if the password is fine, otherwise the error message to show.
@@ -26,6 +31,10 @@ public static class PasswordPolicy
         // this is extra protection at the input boundary)
         if (string.IsNullOrEmpty(password) || password.Length < MinLength)
             return $"Password must be at least {MinLength} characters long.";
+
+        // Step 16.8: and not absurdly long (see MaxLength)
+        if (password.Length > MaxLength)
+            return $"Password cannot be longer than {MaxLength} characters.";
 
         // Check #2: at least one letter. Any(predicate) scans every character and checks if at least one
         // satisfies the condition - char.IsLetter is passed directly as a method group (as a Func<char,bool>),

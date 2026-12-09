@@ -12,9 +12,8 @@ namespace NetSim.App.Composition;   // the namespace = the "address" of the clas
 
 /// <summary>
 /// Builds the dependency-injection container for the simulator workspace (everything shown
-/// after sign-in). Stage 1: Application + UI services only, with an in-memory
-/// <see cref="IProjectRepository"/> standing in for real persistence - there is no
-/// NetSim.Infrastructure/database layer yet. Login/register stay outside this container; they
+/// after sign-in): the Application and UI services, and the classes that talk to the server - projects, networks
+/// (step 15) and classes are stored on the server, in the database. Login/register stay outside this container; they
 /// are plain view models constructed directly by <see cref="ViewModels.MainWindowViewModel"/>.
 /// </summary>
 // "static" = there is no object to create; the method is called directly on the class name
@@ -42,8 +41,7 @@ public static class CompositionRoot
         // on the server, in the database, and belong to the signed-in user.
         // Scoped, not Singleton: it needs ICurrentUser (one per sign-in) for the token. A Singleton
         // would be built once, before anyone signed in, and would keep an empty token forever.
-        // (InMemoryProjectRepository is kept in the project - it can be put back here for testing
-        // without a server.)
+        // (Step 16.9: the old InMemoryProjectRepository, kept for testing without a server, was removed - it was unused.)
         services.AddScoped<IProjectRepository, ServerProjectRepository>();
 
         // Step 15: "whoever asks for INetworkRepository gets a ServerNetworkRepository" - the network of each project
@@ -61,8 +59,7 @@ public static class CompositionRoot
 
         // "Whoever asks for IClassroomService gets a ServerClassroomService": the classes, and their rules,
         // live on the server. Scoped for the same reason as above - it needs ICurrentUser's token.
-        // (To try the Classes screen without a server, register ClassroomService instead, together with
-        // IClassroomRepository -> InMemoryClassroomRepository as a Singleton.)
+        // (Step 16.9: the old local ClassroomService and its in-memory store were removed - they were unused.)
         services.AddScoped<IClassroomService, ServerClassroomService>();
 
         // Turns the recipe list into an actual live container that GetRequiredService<T>() can pull

@@ -58,7 +58,7 @@ public class RequestRateLimiterTests
     private static ServiceProvider CreateServices()
     {
         IConfiguration config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["Jwt:Key"] = "test-only-key-that-is-long-enough-1234567890" })
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Jwt:Key"] = TestSecrets.JwtKey, ["Security:Pepper"] = TestSecrets.Pepper })
             .Build();
 
         var services = new ServiceCollection();
@@ -81,7 +81,7 @@ public class RequestRateLimiterTests
 
         using var scope = provider.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        db.Users.Add(new User { Id = 1, Username = "lea", Email = "lea@test.local", PasswordHash = PasswordHasher.Hash("Secret1!"), EmailVerified = true });
+        db.Users.Add(new User { Id = 1, Username = "lea", Email = "lea@test.local", PasswordHash = TestSecrets.LegacyHash("Secret1!"), EmailVerified = true });
         db.SaveChanges();
 
         return provider;

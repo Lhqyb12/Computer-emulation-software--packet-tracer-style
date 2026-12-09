@@ -16,6 +16,10 @@ public class ProjectStoreService
     // must never trust that the client already checked
     private const int MaxNameLength = 100;
 
+    // Step 16.8: the longest project description accepted. Before, there was no limit at all - anyone could store a
+    // description of megabytes in the database with one message
+    public const int MaxDescriptionLength = 500;
+
     // The connection to the database
     private readonly AppDbContext _db;
 
@@ -100,6 +104,10 @@ public class ProjectStoreService
 
         // An empty description is stored as null, like the client's ProjectService does
         var description = string.IsNullOrWhiteSpace(project.Description) ? null : project.Description.Trim();
+
+        // Step 16.8: not too long ("?." = only when there is a description at all)
+        if (description?.Length > MaxDescriptionLength)
+            return Fail($"Project description cannot exceed {MaxDescriptionLength} characters.");
 
         // A new project: create the row. OwnerUserId comes from the token (ownerId), never from the client.
         // The creation time is set only here, once - an update below never changes it

@@ -29,7 +29,7 @@ public class ServerRobustnessTests
     {
         // The settings the services read. Only a test key for tokens (32+ characters) - no real secret, no email server
         IConfiguration config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["Jwt:Key"] = "test-only-key-that-is-long-enough-1234567890" })
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Jwt:Key"] = TestSecrets.JwtKey, ["Security:Pepper"] = TestSecrets.Pepper })
             .Build();
 
         var services = new ServiceCollection();

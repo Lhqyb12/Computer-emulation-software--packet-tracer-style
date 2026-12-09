@@ -28,4 +28,10 @@
     <ProjectReference Include="..\NetSim.UI\NetSim.UI.csproj" />
   </ItemGroup>
 
+  <!-- Step 16.11: the client's settings file (where the server is). Copied next to the program on every build, so
+       ServerSettings finds it in AppContext.BaseDirectory - also when the program is copied to another computer -->
+  <ItemGroup>
+    <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

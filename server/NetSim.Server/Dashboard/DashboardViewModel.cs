@@ -260,13 +260,14 @@ public class DashboardViewModel : ObservableObject
         try
         {
             // The same pattern as LoadUsersAsync: a scope of our own, then the service from it.
-            // UserService is the same delete the client's admin uses, so this delete is also
-            // written to the Security tab, and the user's projects are deleted with them (Cascade)
+            // UserService writes the delete to the Security tab, and the database deletes the user's projects,
+            // networks and classes with them (Cascade). Since step 16.7 this window is the ONLY place a user can be
+            // deleted - there is no admin account in the client
             using var scope = _services.CreateScope();
-            var users = scope.ServiceProvider.GetRequiredService<UserService>();   // the same UserService the client's admin uses
+            var users = scope.ServiceProvider.GetRequiredService<UserService>();   // the user service, from this scope
 
-            // callerId = null: the server is not a user, so "cannot delete yourself" never applies
-            var result = await users.DeleteAsync(row.Id, null, "the server dashboard");
+            // Delete it. The second value is who deleted, for the security log
+            var result = await users.DeleteAsync(row.Id, "the server dashboard");
 
             // For example "User not found." if the user was deleted a moment ago from somewhere else
             if (!result.Success)

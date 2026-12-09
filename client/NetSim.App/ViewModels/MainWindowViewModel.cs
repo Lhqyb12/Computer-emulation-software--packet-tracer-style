@@ -29,10 +29,7 @@ public sealed class MainWindowViewModel : ViewModelBase
     // Who is signed in. "string?" = can be null; null = nobody is signed in
     private string? _signedInEmail;
 
-    // The role of the signed-in user: "User" or "Admin"
-    private string? _signedInRole;
-
-    // The JWT the server gave at login; sent with the admin requests
+    // The JWT the server gave at login; handed to the sign-in "box" (ICurrentUser), which sends it with every request
     private string? _signedInToken;
     
     // The "box" that holds this sign-in's Shell and navigation service (both registered as Scoped).
@@ -55,8 +52,8 @@ public sealed class MainWindowViewModel : ViewModelBase
         // in MVVM the View never calls C# methods directly, it only binds to Commands/Properties
         SignOutCommand = new RelayCommand(ShowLogin);
 
-        // The same for the "Manage users" button
-        ManageUsersCommand = new RelayCommand(ShowUsers);
+        // Step 16.7: there is no "Manage users" button any more - no account is an admin. Users are managed only in the
+        // server's own window, by whoever runs the server
 
         // Step 16.6: when any answer from the server says the session has ended, go back to the sign-in screen.
         // The window lives as long as the program, so it never needs to stop listening
@@ -89,9 +86,8 @@ public sealed class MainWindowViewModel : ViewModelBase
         }
     });
 
-    // The commands the buttons of the top bar are bound to. "{ get; }" = set once in the constructor
-    public IRelayCommand SignOutCommand { get; }       // the "Sign out" button
-    public IRelayCommand ManageUsersCommand { get; }   // the "Manage users" button (admins only)
+    // The command the "Sign out" button of the top bar is bound to. "{ get; }" = set once in the constructor
+    public IRelayCommand SignOutCommand { get; }
 
     /// <summary>The screen shown right now. The window binds its content to this.</summary>
     public object CurrentPage
@@ -120,8 +116,9 @@ public sealed class MainWindowViewModel : ViewModelBase
     /// instead of the narrow branding+card auth layout.</summary>
     // Computed rather than a stored bool flag, so it can never drift out of sync with reality -
     // CurrentPage is the single source of truth, this just asks what's currently sitting in it.
-    // "is X or Y" = the current page is an object of class X or of class Y
-    public bool IsWorkspaceActive => CurrentPage is ShellViewModel or UsersViewModel;
+    // "is X" = the current page is an object of class X (step 16.7: the admin's users screen is gone, so the Shell is
+    // the only signed-in page)
+    public bool IsWorkspaceActive => CurrentPage is ShellViewModel;
 
 
     // The exact opposite of IsWorkspaceActive - kept as its own property because the XAML needs to
@@ -136,23 +133,6 @@ public sealed class MainWindowViewModel : ViewModelBase
         private set => SetProperty(ref _signedInEmail, value);   // store the new value and tell the screen it changed
     }
 
-    // The role of the signed-in user
-    public string? SignedInRole
-    {
-        get => _signedInRole;
-        private set   // only this class can change it
-        {
-            // Store the new role and tell the screen
-            SetProperty(ref _signedInRole, value);
-
-            // IsAdmin is computed from the role, so the screen is told by hand that it changed too
-            OnPropertyChanged(nameof(IsAdmin));   // tell the screen that IsAdmin may have changed
-        }
-    }
-
-    /// <summary>True when the signed-in user may access the "Manage users" screen.</summary>
-    public bool IsAdmin => SignedInRole == "Admin";
-
 
     // Purpose: Clears the signed-in user and shows a fresh sign-in screen.
     // Input:   nothing.
@@ -163,8 +143,7 @@ public sealed class MainWindowViewModel : ViewModelBase
         // Also reached from sign-out (via SignOutCommand), so this has to actively reset state back
         // to "nobody signed in" - it's not just a startup-only path
         SignedInEmail = null;
-        SignedInRole = null;   // no role
-        
+
         // Throw away the previous user's Shell and navigation history, so the next sign-in starts clean.
         // "?." = only if there is a scope (there isn't one on first launch)
         _workspaceScope?.Dispose();
@@ -244,14 +223,15 @@ public sealed class MainWindowViewModel : ViewModelBase
 
 
     // Purpose: Remembers who signed in and opens the signed-in screen.
-    // Input:   email, role, token - the three values the server returned at login.
+    // Input:   email, role, token - the three values the server returned at login. The role is not used any more
+    //          (step 16.7: every account is a normal "User"); it stays in the signature because the login screen's
+    //          SignedIn event hands over all three.
     // Output:  nothing.
     // Called by the SignedIn event of the login screen, with the three values the server returned
     private void ShowSignedIn(string email, string role, string token)
     {
         // Remember who signed in
         SignedInEmail = email;
-        SignedInRole = role;   // remember the role ("User" / "Admin")
         _signedInToken = token;   // remember the token for later requests
 
         // And open the simulator
@@ -272,10 +252,9 @@ public sealed class MainWindowViewModel : ViewModelBase
         // ourselves, which is exactly the problem a DI container exists to solve. "Required" means it
         // throws immediately if something's missing from the container, instead of returning null.
         //
-        // Hand off to the simulator workspace ported from NetworkSimulator (stage 1: UI only,
-        // in-memory - no server/database wiring yet)
-        // Open a new box for this sign-in - but only if there isn't one yet: coming back from the
-        // "Manage users" screen also calls ShowWorkspace, and must return to the same Shell.
+        // Hand off to the simulator workspace (its projects, networks and classes are stored on the server)
+        // Open a new box for this sign-in - but only if there isn't one yet, so calling this again returns to the
+        // same Shell instead of building a second one.
         if (_workspaceScope is null)
         {
             _workspaceScope = _services.CreateScope();
@@ -294,27 +273,6 @@ public sealed class MainWindowViewModel : ViewModelBase
         // Build the Shell from inside the box, not from the main container, so it belongs to this sign-in
         CurrentPage = _workspaceScope.ServiceProvider.GetRequiredService<ShellViewModel>();
 
-    }
-
-
-    // Purpose: Shows the admin's user-management screen.
-    // Input:   nothing (it uses the saved token).
-    // Output:  nothing (CurrentPage becomes a new UsersViewModel; does nothing if nobody is signed in).
-    // Shows the admin's "Manage users" screen
-    private void ShowUsers()
-    {
-        // Without a token the server would refuse anyway, so there is nothing to show
-        if ( _signedInToken is null)
-            return;   // stop here - nothing more to do
-
-        // The screen gets the token so it can prove to the server that an admin is asking
-         var users = new UsersViewModel( _signedInToken);
-
-        // When the user clicks "Back" on the users screen, go back to the simulator workspace
-        users.BackRequested += ShowWorkspace;
-
-        // Put the screen in the window
-        CurrentPage = users;
     }
 
 }

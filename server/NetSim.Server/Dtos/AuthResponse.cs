@@ -18,7 +18,7 @@ public class AuthResponse
     // string.Empty rather than null - so code that uses the message (e.g. displaying it in the UI) never crashes
     public string Message { get; set; } = string.Empty;
 
-    // "User" or "Admin". Filled only after a successful login - the client uses it to decide which screens to show
+    // The user's role - always "User" since step 16.7 (no admin account). Filled only after a successful login
     public string Role { get; set; } = string.Empty;
 
     // The JWT. Filled only after a successful login - the client sends it back with every later request

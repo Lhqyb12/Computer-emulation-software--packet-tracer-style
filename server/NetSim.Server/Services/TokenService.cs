@@ -49,7 +49,7 @@ public class TokenService
             {
                 new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),  // the user's id in our database
                 new Claim(ClaimTypes.Email, user.Email),                   // the user's email
-                new Claim(ClaimTypes.Role, user.Role),                     // "User" or "Admin"
+                new Claim(ClaimTypes.Role, user.Role),                     // always "User" since step 16.7 (no admin account)
                 new Claim(VersionClaim, user.TokenVersion.ToString()),     // step 16.6: the sign-in version, checked on every request
             }),
 

@@ -61,7 +61,7 @@ public sealed class Classroom
 
     // Purpose: Adds a student to the class.
     // Input:   email - the student's email; joinedAtUtc - when they joined.
-    // Output:  nothing. The checks (already a member, the teacher himself) are done by ClassroomService.
+    // Output:  nothing. The checks (already a member, the teacher himself) are done by the server (ClassroomStoreService).
     public void AddStudent(string email, DateTime joinedAtUtc) =>
         _students.Add(new ClassroomMember(email, joinedAtUtc));   // add a new student entry to the list
 

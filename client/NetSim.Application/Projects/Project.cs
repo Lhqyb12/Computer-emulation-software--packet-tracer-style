@@ -2,8 +2,8 @@ using NetSim.Core.Common;   // EntityId - a project's unique id
 
 namespace NetSim.Application.Projects;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
 
-// One saved network-simulation project. For now it only holds details (name, description, dates);
-// the network itself (devices, connections) will be added in a later stage.
+// One saved network-simulation project: its details (name, description, dates). The network itself (devices,
+// ports, cables) is stored separately, as JSON, through INetworkRepository (steps 13-15).
 // It lives in the Application layer, not in Core, because "project" is about saving and loading,
 // not about networks. It holds data only - the rules (empty / taken names...) are in ProjectService
 public sealed class Project

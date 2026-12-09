@@ -5,7 +5,7 @@ using NetSim.Server.Data;             // AppDbContext
 using NetSim.Server.Networking;       // SocketServer, MessageRouter, ServerKeys
 using NetSim.Server.Services;         // AuthService and the other services
 
-// Purpose: The server's entry point (the generated Main): registers the services, seeds the first admin,
+// Purpose: The server's entry point (the generated Main): registers the services,
 //          starts the socket server and the dashboard window, and shuts down when the window closes.
 // Input:   args - the words typed after the program's name.
 // Output:  nothing.
@@ -50,7 +50,7 @@ builder.Services.AddSingleton<RequestRateLimiter>();
 
 builder.Services.AddScoped<EmailSender>();   // sends emails
 builder.Services.AddScoped<TokenService>();   // makes and checks JWT tokens
-builder.Services.AddScoped<UserService>();   // the admin's user list / delete
+builder.Services.AddScoped<UserService>();   // deleting a user - used only by the server dashboard (step 16.7)
 builder.Services.AddScoped<ProjectStoreService>();   // the users' projects in the database
 builder.Services.AddScoped<NetworkStoreService>();   // step 14: the saved network of each project
 builder.Services.AddScoped<ClassroomStoreService>();   // the classes and their students in the database
@@ -78,33 +78,19 @@ if (string.IsNullOrWhiteSpace(builder.Configuration["Jwt:Key"]))
 // The "Build" step: everything registered above in builder.Services gets "locked in" to a ready-to-run app
 var app = builder.Build();
 
-// One-time (per startup) admin bootstrap: if an "AdminSeed:Email" is configured (via dotnet user-secrets,
-// never committed to git), and that user exists in the DB and isn't already an Admin, promote them.
-// This lets us create the very first Admin without ever touching the database by hand - just configuration.
-string? adminSeedEmail = builder.Configuration["AdminSeed:Email"];
-
-// Only if such an email is configured
-if (!string.IsNullOrWhiteSpace(adminSeedEmail))
+// Step 16.8: are the server's secrets in order (present, and long enough)? If not, say what is wrong in one line and
+// stop at once - a server with a weak token key would accept tokens that anyone could forge
+if (StartupChecks.FindProblem(builder.Configuration) is { } secretProblem)
 {
-    // CreateScope is needed here because AppDbContext is Scoped (see the registration above) - it can only be
-    // resolved from inside a scope, and outside of a request there is no scope automatically available,
-    // so we create one manually just for this one-off startup task
-    using var scope = app.Services.CreateScope();
-
-    // Ask the scope for a database connection
-    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-
-    // Find the user with that email. null = nobody registered with it yet
-    var adminUser = await db.Users.FirstOrDefaultAsync(u => u.Email == adminSeedEmail);
-
-    // The user exists and is not an admin yet
-    if (adminUser is not null && adminUser.Role != "Admin")
-    {
-        // Promote them and save the change
-        adminUser.Role = "Admin";
-        await db.SaveChangesAsync();   // write the change to the database
-    }
+    Console.Error.WriteLine($"The server can't start: {secretProblem}");
+    Environment.ExitCode = 1;   // 1 = "something went wrong"
+    return;
 }
+
+// Step 16.7: there used to be an "admin bootstrap" here that promoted the user with the email in the secret
+// "AdminSeed:Email" to Admin. It is gone on purpose: there is no admin account at all. The only admin is whoever runs
+// the server, through the dashboard window on this computer. (The migration DemoteAdmins turned the old admin back
+// into a normal user.)
 
 // Starts the host. StartAsync returns immediately, which leaves this thread free to continue
 await app.StartAsync();

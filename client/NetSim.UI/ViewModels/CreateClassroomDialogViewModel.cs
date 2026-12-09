@@ -9,7 +9,7 @@ namespace NetSim.UI.ViewModels;   // the namespace = the "address" of the classe
 // what can be checked on the spot; the class itself is created by IClassroomService afterwards
 public partial class CreateClassroomDialogViewModel : ViewModelBase
 {
-    // The same limit as ClassroomService.MaxNameLength
+    // The same limit as the server's ClassroomStoreService.MaxNameLength (the server checks it again)
     private const int MaxNameLength = 60;
 
     private readonly Action<string> _onCreate;   // called with the name when "Create" is pressed

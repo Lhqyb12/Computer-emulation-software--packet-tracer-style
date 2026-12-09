@@ -54,6 +54,14 @@ public class AuthService
     private const int MaxCodeRequestsPerIp = 10;
     private static readonly TimeSpan CodeRequestWindow = TimeSpan.FromMinutes(15);
 
+    // Step 16.8: the longest display name accepted at registration
+    private const int MaxUsernameLength = 50;
+
+    // Step 16.10: the server's secret pepper, mixed into every password and code before hashing (see PasswordHasher).
+    // Read from the settings (user-secrets) every time it is needed - Program.cs already checked at start that it is
+    // there and long enough (StartupChecks), so "!" is safe
+    private string Pepper => _config["Security:Pepper"]!;
+
     // Purpose: Builds the auth service with the objects it needs.
     // Input:   db - the database; email - sends mail; tokens - creates JWTs; config - the settings;
     //          security - the security event log; throttle - the failed sign-in counter (step 16.4);
@@ -93,6 +101,12 @@ public class AuthService
         if (!EmailPolicy.IsValid(request.Email))
             return new AuthResponse { Success = false, Message = "Please enter a valid email address." };
 
+        // Step 16.8: a display name is required, and not too long (it is shown in lists and stored in the database)
+        if (string.IsNullOrWhiteSpace(request.Username))
+            return new AuthResponse { Success = false, Message = "Please enter a user name." };
+        if (request.Username.Trim().Length > MaxUsernameLength)
+            return new AuthResponse { Success = false, Message = $"A user name cannot be longer than {MaxUsernameLength} characters." };
+
 
         // Check #1: password policy - checked first and before any DB call on purpose (fail fast).
         // If the password is weak, there's no point spending a DB query checking for a duplicate email -
@@ -116,7 +130,7 @@ public class AuthService
 
         // Only after both checks pass do we hash the password. From this point on, "request.Password"
         // (the plain text) is no longer used in the code at all; the hash variable is the only thing that gets kept
-        string hash = PasswordHasher.Hash(request.Password);
+        string hash = PasswordHasher.Hash(request.Password, Pepper);
 
         // Creates a new Entity (User) - note that PasswordHash gets the hash, never the raw request.Password
         var user = new User
@@ -188,6 +202,16 @@ public class AuthService
             return new AuthResponse { Success = false, Message = $"Too many failed sign-in attempts. Try again in {minutes} minute(s)." };
         }
 
+        // Step 16.8: a missing email or password (null - possible when someone writes the JSON by hand), or one longer
+        // than any real one, can't be right - refuse it BEFORE looking it up or hashing it (hashing a huge text would cost
+        // the server work), with the same answer as a wrong password, and count it as a failure like any other
+        if (request.Email is null || request.Password is null
+            || request.Email.Length > EmailPolicy.MaxLength || request.Password.Length > PasswordPolicy.MaxLength)
+        {
+            _throttle.RecordFailure(request.Email, _client.IpAddress);
+            return new AuthResponse { Success = false, Message = "Wrong email or password." };
+        }
+
         // FirstOrDefaultAsync returns the matching user or null if none was found (unlike First, which would throw)
         var user = await _db.Users.FirstOrDefaultAsync(u => u.Email == request.Email);
 
@@ -213,7 +237,7 @@ public class AuthService
         // Verify recomputes PBKDF2 on the entered password, using the same salt and iteration count stored in
         // user.PasswordHash, and compares in constant time (see PasswordHasher.Verify) - again, the original
         // password is never "decrypted"
-        bool ok = PasswordHasher.Verify(request.Password, user.PasswordHash);
+        bool ok = PasswordHasher.Verify(request.Password, user.PasswordHash, Pepper);
 
         // The exact same generic message as the "user doesn't exist" case - the consistency of the message is the important part here
         if (!ok)
@@ -230,6 +254,12 @@ public class AuthService
 
         // Step 16.4: the password is right - forget this pair's failures (the address's count is kept, see LoginThrottle)
         _throttle.RecordSuccess(request.Email, _client.IpAddress);
+
+        // Step 16.10: a password stored in the old format (from before the pepper) is re-hashed now, in the current one.
+        // This is the ONE moment the server knows the plain password, so it is the only moment this can be done - every
+        // active user moves to the new format by just signing in. It is saved below, together with the sign-in time
+        if (PasswordHasher.NeedsUpgrade(user.PasswordHash))
+            user.PasswordHash = PasswordHasher.Hash(request.Password, Pepper);
 
         // Checked only AFTER the password was proven correct - so this answer is given only to the person
         // who registered the account, and an attacker can't use it to find out which emails are registered
@@ -266,7 +296,7 @@ public class AuthService
         {
             Success = true,
             Message = "Signed in.",
-            Role = user.Role,                    // "User" or "Admin" - the client decides which screens to show
+            Role = user.Role,                    // always "User" since step 16.7 (no admin account)
             Token = _tokens.CreateToken(user),   // the JWT the client sends back with every later request
         };
 
@@ -368,7 +398,7 @@ public class AuthService
             Success = true,
             Message = "Signed in with Google.",
             Email = user.Email,                  // the client did not type an email, so we tell it which one this is
-            Role = user.Role,                    // "User" or "Admin"
+            Role = user.Role,                    // always "User" since step 16.7
             Token = _tokens.CreateToken(user),   // the JWT for later requests
         };
 
@@ -410,7 +440,7 @@ public class AuthService
             string code = GenerateResetCode();
 
             // Exactly like a password - only a hash of the code is stored, never the code itself
-            user.ResetCodeHash = PasswordHasher.Hash(code);
+            user.ResetCodeHash = PasswordHasher.Hash(code, Pepper);
 
             // The code is valid for 15 minutes from now
             user.ResetCodeExpiresAt = DateTime.UtcNow.AddMinutes(15);
@@ -476,7 +506,7 @@ public class AuthService
 
         // Verify runs the same constant-time comparison that LoginAsync uses for passwords - here it
         // protects the code itself against a Timing Attack
-        bool codeOk = PasswordHasher.Verify(request.Code, user.ResetCodeHash);
+        bool codeOk = PasswordHasher.Verify(request.Code, user.ResetCodeHash, Pepper);
 
         // The code is wrong
         if (!codeOk)
@@ -526,7 +556,7 @@ public class AuthService
             return new AuthResponse { Success = false, Message = passwordError };
 
         // Replace the stored hash with the hash of the new password
-        user.PasswordHash = PasswordHasher.Hash(request.NewPassword);
+        user.PasswordHash = PasswordHasher.Hash(request.NewPassword, Pepper);
 
         // Step 16.6: a new password ends EVERY session of this user at once - whoever signed in with the old password
         // (maybe the reason for the reset) is thrown out on their next request, not when their token expires
@@ -573,7 +603,7 @@ public class AuthService
         }
 
         // Compare the typed code with the stored hash, in constant time
-        bool codeOk = PasswordHasher.Verify(request.Code, user.VerifyCodeHash);
+        bool codeOk = PasswordHasher.Verify(request.Code, user.VerifyCodeHash, Pepper);
 
         // The code is wrong
         if (!codeOk)
@@ -681,7 +711,7 @@ public class AuthService
         string code = GenerateResetCode();
 
         // Store only the hash of the code
-        user.VerifyCodeHash = PasswordHasher.Hash(code);
+        user.VerifyCodeHash = PasswordHasher.Hash(code, Pepper);
 
         // The code is valid for 15 minutes from now
         user.VerifyCodeExpiresAt = DateTime.UtcNow.AddMinutes(15);

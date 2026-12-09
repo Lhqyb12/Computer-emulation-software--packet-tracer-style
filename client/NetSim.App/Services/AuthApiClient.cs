@@ -16,10 +16,10 @@ public class AuthResult
     // The text to show the user ("Wrong email or password", "Account created"...)
     public string Message { get; set; } = string.Empty;
 
-    // "User" or "Admin" - filled after a successful login
+    // The role - always "User" since step 16.7 (no admin account); filled after a successful login
     public string Role { get; set; } = string.Empty;
 
-    // The JWT - filled after a successful login; sent back with the admin requests
+    // The JWT - filled after a successful login; sent back with every later request
     public string Token { get; set; } = string.Empty;
 
     // The user's email - filled after a Google sign-in, where the user did not type it
@@ -31,27 +31,6 @@ public class AuthResult
 
 
 }
-
-// One row in the user management table - matches UserSummaryDto on the server side
-public class UserSummaryDto
-{
-    public int Id { get; set; }                           // the user's id in the database
-    public string Username { get; set; } = string.Empty;  // the display name
-    public string Email { get; set; } = string.Empty;     // the email address
-    public DateTime CreatedAt { get; set; }               // when the account was created (UTC)
-    public DateTime? LastLoginAt { get; set; }            // the last sign-in (UTC), or null if never
-    public string Role { get; set; } = string.Empty;      // "User" or "Admin"
-}
-
-// The answer to "get-users" - matches UsersResponse on the server
-public class UsersResult
-{
-    public bool Success { get; set; }                        // true = the list was read
-    public string Message { get; set; } = string.Empty;      // the reason, when it failed
-    public List<UserSummaryDto> Users { get; set; } = new(); // the users; an empty list by default, never null
-}
-
-
 
 // Talks to NetSim.Server over our own encrypted TCP socket. Every public method here is one action
 // the client can ask the server for; the view models call these and never touch the socket themselves
@@ -122,45 +101,9 @@ public class AuthApiClient
     public Task<AuthResult> ResendVerificationAsync(string email) =>
         SendAsync("resend-verification", new { email });
 
-    // Purpose: Asks the server for the list of all users (admin only).
-    // Input:   token - the admin's JWT from login.
-    // Output:  the list of users, or null if the server refused or could not be reached.
-    // The admin actions send the JWT from login inside the message, so the server knows who is asking.
-    // Returns the list of all users, or null if it could not be loaded
-    public async Task<List<UserSummaryDto>?> GetUsersAsync(string token)
-    {
-        // Sending or reading the answer can fail, so it runs inside "try"
-        try
-        {
-            // "new { }" = an empty data object: this action needs no details
-            string replyJson = await SendRawAsync("get-users", new { }, token);
+    // Step 16.7: "get-users" and "delete-user" are gone - there is no admin account. Users are managed only in the
+    // server's own window, by whoever runs the server
 
-            // JSON text -> UsersResult object
-            var result = JsonSerializer.Deserialize<UsersResult>(replyJson, JsonOptions);
-
-            // null tells the screen "could not load" - a refusal by the server or a broken answer.
-            // "result is { Success: true }" = result is not null and its Success field is true
-            return result is { Success: true } ? result.Users : null;
-        }
-        // The server could not be reached, or its answer was not valid JSON
-        catch (Exception)
-        {
-            return null;
-        }
-    }
-
-    // Purpose: Asks the server to delete one user (admin only).
-    // Input:   id - the id of the user to delete; token - the admin's JWT.
-    // Output:  true if the user was deleted, otherwise false.
-    // Asks the server to delete one user. Returns true if the user was deleted
-    public async Task<bool> DeleteUserAsync(int id, string token)
-    {
-        // Send the id of the user to delete, together with the admin's token
-        AuthResult result = await SendAsync("delete-user", new { id }, token);
-        return result.Success;   // true = the user was deleted
-    }
-
-    
     // Purpose: Asks the server for the signed-in user's own projects.
     // Input:   token - the user's JWT from login (the server reads who is asking from it).
     // Output:  a ProjectListResult - Success and the projects, or Success = false with the reason (never throws).

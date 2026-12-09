@@ -11,7 +11,7 @@ using NetSim.Core.Common;               // EntityId
 namespace NetSim.App.Persistence;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
 
 // The real IProjectRepository: every method asks the server, over the encrypted socket, through
-// AuthApiClient. It replaces InMemoryProjectRepository - ProjectService does not know the difference,
+// AuthApiClient. ProjectService does not know that a server is behind it,
 // because it only knows the interface.
 // When the server refuses or cannot be reached, the method throws with the server's message;
 // ViewModelBase.ExecuteAsync on the screen catches it and shows the message to the user

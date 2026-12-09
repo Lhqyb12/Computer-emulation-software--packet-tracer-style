@@ -164,7 +164,7 @@ public class LoginThrottleTests
         // An in-memory database with one verified user whose password is "Secret1!"
         var services = new ServiceCollection();
         IConfiguration config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["Jwt:Key"] = "test-only-key-that-is-long-enough-1234567890" })
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Jwt:Key"] = TestSecrets.JwtKey, ["Security:Pepper"] = TestSecrets.Pepper })
             .Build();
         services.AddSingleton(config);
         // The name is chosen ONCE, outside the lambda - the lambda runs again for every scope, and a new name there would
@@ -185,7 +185,7 @@ public class LoginThrottleTests
         using (var scope = provider.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            db.Users.Add(new User { Id = 1, Username = "lea", Email = Email, PasswordHash = PasswordHasher.Hash("Secret1!"), EmailVerified = true });
+            db.Users.Add(new User { Id = 1, Username = "lea", Email = Email, PasswordHash = TestSecrets.LegacyHash("Secret1!"), EmailVerified = true });
             db.SaveChanges();
         }
 

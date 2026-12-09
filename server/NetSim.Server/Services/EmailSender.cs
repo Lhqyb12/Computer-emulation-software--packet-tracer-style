@@ -28,12 +28,23 @@ public class EmailSender
     // toEmail = the address to send to, subject = the title of the email, body = its text
     public async Task SendAsync(string toEmail, string subject, string body)
     {
+        // Step 16.9: read the mail settings once, and stop with a clear message if one is missing. Before, a missing
+        // setting reached MailKit as null and failed deep inside it (and the build warned about it 4 times)
+        string fromEmail = Setting("Smtp:FromEmail");
+        string host = Setting("Smtp:Host");
+        string username = Setting("Smtp:Username");
+        string password = Setting("Smtp:Password");
+
+        // The port must be a number. "out int port" = TryParse puts the number there when the text is one
+        if (!int.TryParse(Setting("Smtp:Port"), out int port))
+            throw new InvalidOperationException("The mail setting Smtp:Port is not a number.");
+
         // An empty email
         var message = new MimeMessage();
 
         // Who the email is from: a display name and an address, both taken from the settings.
         // "??" = if no display name is configured, use "NetSim"
-        message.From.Add(new MailboxAddress(_config["Smtp:FromName"] ?? "NetSim", _config["Smtp:FromEmail"]));
+        message.From.Add(new MailboxAddress(_config["Smtp:FromName"] ?? "NetSim", fromEmail));
 
         // Who the email goes to. Parse turns the text into an address object (and throws if it is not an address)
         message.To.Add(MailboxAddress.Parse(toEmail));
@@ -47,13 +58,12 @@ public class EmailSender
         // The object that talks to the mail server. "using var" = it is closed automatically when the method ends
         using var client = new SmtpClient();
 
-        // Connect to the mail server. Host and port come from the settings; int.Parse turns the port text
-        // into a number ("!" = we promise the setting exists). StartTls = switch to an encrypted connection
-        // right after connecting, so the password and the email do not travel as readable text
-        await client.ConnectAsync(_config["Smtp:Host"], int.Parse(_config["Smtp:Port"]!), SecureSocketOptions.StartTls);
+        // Connect to the mail server, with the host and port from the settings. StartTls = switch to an encrypted
+        // connection right after connecting, so the password and the email do not travel as readable text
+        await client.ConnectAsync(host, port, SecureSocketOptions.StartTls);
 
         // Log in to the mail server with our user name and password
-        await client.AuthenticateAsync(_config["Smtp:Username"], _config["Smtp:Password"]);
+        await client.AuthenticateAsync(username, password);
 
         // Hand the email to the mail server
         await client.SendAsync(message);
@@ -61,4 +71,13 @@ public class EmailSender
         // Say goodbye to the mail server properly (true = send the "quit" command first) and disconnect
         await client.DisconnectAsync(true);
     }
+
+    // Purpose:       Reads one mail setting that must exist (step 16.9).
+    // Precondition:  receives name - the setting's name, e.g. "Smtp:Host".
+    // Postcondition: returns its value. Throws InvalidOperationException with the setting's NAME (never a value) when it
+    //                is missing or empty - AuthService already catches a failed email and writes it to the security log.
+    private string Setting(string name) =>
+        string.IsNullOrWhiteSpace(_config[name])
+            ? throw new InvalidOperationException($"The mail setting {name} is missing (set it with dotnet user-secrets).")
+            : _config[name]!;
 }

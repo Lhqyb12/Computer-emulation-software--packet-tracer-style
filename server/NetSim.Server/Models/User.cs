@@ -20,7 +20,8 @@ public class User
     public string Email { get; set; } = string.Empty;
 
     // The actual password is *never* stored here - only the string returned by PasswordHasher.Hash
-    // (in the "iterations.salt.hash" format, see PasswordHasher.cs). The name "PasswordHash" deliberately makes
+    // ("v2.iterations.salt.hash" with the pepper since step 16.10, or the old "iterations.salt.hash" until the user signs
+    // in again - see PasswordHasher.cs). The name "PasswordHash" deliberately makes
     // it clear when reading the code/schema that this is not the password itself, to prevent someone from
     // ever mistakenly trying to "display" it later
     public string PasswordHash { get; set; } = string.Empty;
@@ -36,7 +37,8 @@ public class User
     // When the user last signed in. "DateTime?" = a date or null; null = never signed in yet
     public DateTime? LastLoginAt { get; set; }
 
-    // "User" or "Admin". Every new account starts as "User"; an admin can open the Users screen
+    // Always "User" since step 16.7: there is no admin account (the only admin is whoever runs the server, through the
+    // dashboard). The column is kept, so a future role - e.g. a co-teacher - would not need a database change
     public string Role { get; set; } = "User";
 
     // The hash of the password-reset code that was emailed (never the code itself). null = no active reset request

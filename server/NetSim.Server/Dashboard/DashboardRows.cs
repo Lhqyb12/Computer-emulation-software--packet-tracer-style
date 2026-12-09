@@ -10,7 +10,7 @@ public record UserRow(
     int Id,                 // the user's id in the database
     string Username,        // the display name
     string Email,           // the email address
-    string Role,            // "User" or "Admin"
+    string Role,            // always "User" since step 16.7 (no admin account)
     string SignInMethod,    // "Password", "Google" or "Password + Google"
     string CreatedAt,       // the registration date, already formatted
     string LastLogin);      // the last sign-in date and time, or "Never"

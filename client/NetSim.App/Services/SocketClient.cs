@@ -1,7 +1,6 @@
 using System;                        // TimeSpan, TimeoutException, OperationCanceledException
 using System.Diagnostics;            // Stopwatch - measures how long a request takes
 using System.IO;                     // IOException
-using System.Net;                    // IPAddress and IPEndPoint (an address + a port)
 using System.Net.Sockets;            // The Socket class and its settings, SocketException
 using System.Security.Cryptography;  // RSA
 using System.Threading;              // CancellationTokenSource - stops a wait when its time is up
@@ -22,8 +21,8 @@ public sealed record SocketReply(string Text, TimeSpan RoundTrip, int Attempts);
 // Step 15: every request now has a time limit, can be measured, and - when it is safe - can be tried again
 public class SocketClient
 {
-    // Must match SocketServer.Port on the server. "const" = a fixed value that never changes
-    private const int Port = 9000;
+    // Step 16.11: the server's address and port are no longer written here - they come from appsettings.json, through
+    // ServerSettings (127.0.0.1:9000 when the file says nothing), so the server can run on another computer
 
     // Step 15: the longest we wait for the TCP connection itself. A server that is down usually refuses at once;
     // this limit is for a server (or a network) that does not answer at all
@@ -102,8 +101,9 @@ public class SocketClient
         try
         {
             // Connect: the TCP three-way handshake with the server happens here.
-            // Loopback = 127.0.0.1 = the server runs on this same computer. Stops after 5 seconds
-            await socket.ConnectAsync(new IPEndPoint(IPAddress.Loopback, Port), connectLimit.Token);
+            // Step 16.11: to the address and port from the settings. The address may also be a computer's NAME - then
+            // the operating system first asks DNS for its IP address. Stops after 5 seconds
+            await socket.ConnectAsync(ServerSettings.Address, ServerSettings.Port, connectLimit.Token);
 
             // An empty RSA object. RSA is asymmetric encryption: a public key encrypts,
             // and only the matching private key (which stays on the server) can decrypt
