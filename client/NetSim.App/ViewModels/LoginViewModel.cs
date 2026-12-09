@@ -118,6 +118,13 @@ public sealed class LoginViewModel : ViewModelBase
         private set => SetProperty(ref _error, value);   // only this class sets it; store it and tell the screen
     }
 
+    // Purpose:       Shows why the user was sent back to this screen (step 16.6), in the same red line as other errors.
+    // Precondition:  receives message - the text to show.
+    // Postcondition: returns nothing - the screen shows the message until the user starts typing.
+    // A method and not a public setter on Error: other classes may say WHY the user is here, but only this screen
+    // decides what else happens to its error line
+    public void ShowNotice(string message) => Error = message;
+
     // A neutral message, e.g. "Complete the sign-in in your browser...". null = nothing to show
     public string? Status
     {

@@ -3,7 +3,8 @@ using CommunityToolkit.Mvvm.Input;               // RelayCommand / IRelayCommand
 using Microsoft.Extensions.DependencyInjection;    // GetRequiredService<T>() - ask the DI container to build/hand us an instance of T
 using NetSim.Application.State;                    // ICurrentUser - who is signed in, for the workspace services
 using NetSim.UI.ViewModels;                        // ShellViewModel - the signed-in simulator workspace, ported from NetSim.UI
-using NetSim.App.Services;                         // NetworkAutosaveService - saves the network by itself (step 15)
+using NetSim.App.Services;                         // NetworkAutosaveService (step 15), AuthApiClient.SessionEnded (step 16.6)
+using Avalonia.Threading;                          // Dispatcher - runs code on the UI thread (step 16.6)
 
 
 namespace NetSim.App.ViewModels;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
@@ -57,10 +58,36 @@ public sealed class MainWindowViewModel : ViewModelBase
         // The same for the "Manage users" button
         ManageUsersCommand = new RelayCommand(ShowUsers);
 
+        // Step 16.6: when any answer from the server says the session has ended, go back to the sign-in screen.
+        // The window lives as long as the program, so it never needs to stop listening
+        AuthApiClient.SessionEnded += OnSessionEnded;
+
         // Runs once so the app actually has something to show on first launch; without this,
         // CurrentPage would still be null when the window first renders
         ShowLogin();
     }
+
+    // Purpose:       Step 16.6 - the server refused a request because this session has ended: sends the user back to
+    //                the sign-in screen with a clear reason.
+    // Precondition:  receives nothing. May be called on ANY thread (e.g. the autosave's), and several times in a row
+    //                (a few requests may be refused one after the other).
+    // Postcondition: returns nothing. On the UI thread, if someone is still signed in: the sign-in screen is shown with
+    //                the reason, and the sign-in "box" is closed (which also stops the autosave thread). Otherwise nothing.
+    private void OnSessionEnded() => Dispatcher.UIThread.Post(() =>
+    {
+        // Nobody is signed in any more (an earlier refusal already brought us here) - do it only once
+        if (SignedInEmail is null)
+            return;
+
+        // Back to the sign-in screen: forgets the user and closes the sign-in "box" (the autosave stops with it)
+        ShowLogin();
+
+        // Tell the user WHY. "is LoginViewModel login" = the page is the sign-in screen; keep it in "login"
+        if (CurrentPage is LoginViewModel login)
+        {
+            login.ShowNotice("You were signed out: your account was signed in on another computer, your password was changed, or 8 hours passed. Please sign in again.");
+        }
+    });
 
     // The commands the buttons of the top bar are bound to. "{ get; }" = set once in the constructor
     public IRelayCommand SignOutCommand { get; }       // the "Sign out" button

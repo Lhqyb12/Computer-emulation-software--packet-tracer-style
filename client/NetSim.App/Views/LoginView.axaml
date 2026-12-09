@@ -26,11 +26,14 @@
              so the box appears only while there is an error -->
         <Border Classes="banner bannerError"
                 IsVisible="{Binding Error, Converter={x:Static conv:ObjectConverters.IsNotNull}}">
-            <StackPanel Orientation="Horizontal" Spacing="9">
-                <PathIcon Data="{StaticResource Icon.Alert}" Width="15" Height="15"
+            <!-- A Grid, not a horizontal StackPanel: a StackPanel gives the text unlimited width, so a long message never
+                 wraps and is cut at the edge. Here the icon takes only its own width ("Auto") and the text gets exactly
+                 the rest ("*"), so it wraps onto more lines (step 16.6 - the "signed out" message is long) -->
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
+                <PathIcon Grid.Column="0" Data="{StaticResource Icon.Alert}" Width="15" Height="15"
                           Foreground="{StaticResource Danger}" VerticalAlignment="Top" Margin="0,1,0,0" />
-                <TextBlock Classes="error" Text="{Binding Error}" />
-            </StackPanel>
+                <TextBlock Grid.Column="1" Classes="error" Text="{Binding Error}" />
+            </Grid>
         </Border>
 
         <!-- success banner: the same idea in green, shown only while Status is not null -->

@@ -332,6 +332,45 @@ public class AuthApiClient
     public Task<NetworkResult> GetNetworkAsync(Guid projectId, string token) =>
         SendNetworkRequestAsync("get-network", new { projectId }, token);
 
+    // ----- Noticing that the session ended (step 16.6) -----
+
+    // The exact answer the server gives to a request whose token is no longer accepted: the user signed in on another
+    // computer (that ends this session - the project's policy), the password was reset, or the 8 hours are over
+    public const string NotAuthorizedMessage = "Not authorized.";
+
+    // Raised when an answer from the server says the session has ended. "static" = one event for the whole program,
+    // because many separate AuthApiClient objects send requests (projects, classes, networks, the autosave...), and the
+    // main window must hear about it from any of them.
+    // CAREFUL: it may be raised on ANY thread (the autosave's too) - whoever listens moves to the UI thread itself
+    public static event Action? SessionEnded;
+
+    // Purpose:       Looks at one answer from the server, and raises SessionEnded when it says "Not authorized." (step 16.6).
+    // Precondition:  receives replyJson - the server's answer as JSON text (any text - it is checked here).
+    // Postcondition: returns nothing. SessionEnded was raised when the answer is { "success": false, "message":
+    //                "Not authorized." }. Never throws - an answer that is not valid JSON is simply ignored here.
+    private static void CheckForEndedSession(string replyJson)
+    {
+        try
+        {
+            // Read only the two fields we need, without building a whole result object
+            using var document = JsonDocument.Parse(replyJson);
+            var root = document.RootElement;
+
+            // An object with "success": false and "message": "Not authorized." - the server's answer to an ended session
+            if (root.ValueKind == JsonValueKind.Object
+                && root.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.False
+                && root.TryGetProperty("message", out var message) && message.GetString() == NotAuthorizedMessage)
+            {
+                // Tell whoever listens (the main window). "?." = only when someone listens
+                SessionEnded?.Invoke();
+            }
+        }
+        catch (JsonException)
+        {
+            // Not valid JSON - the method that sent the request reports that itself
+        }
+    }
+
     // Purpose:       Sends one network request WITH retry, and turns the answer into a NetworkResult (step 15).
     // Precondition:  receives type - "save-network" or "get-network"; data - the message data; token - the user's JWT.
     // Postcondition: returns the server's answer, with RoundTrip and Attempts filled in; or a failed result with
@@ -346,6 +385,9 @@ public class AuthApiClient
 
             // Send it - with up to 3 tries, because both network requests are safe to repeat (step 15.1)
             SocketReply reply = await _socket.SendWithRetryAsync(requestJson);
+
+            // Step 16.6: did the server say this session has ended? (then the main window goes back to sign-in)
+            CheckForEndedSession(reply.Text);
 
             // JSON text -> NetworkResult object. "??" = if the answer was the JSON word "null", use a failed result
             var result = JsonSerializer.Deserialize<NetworkResult>(reply.Text, JsonOptions)
@@ -394,7 +436,14 @@ public class AuthApiClient
         string requestJson = JsonSerializer.Serialize(new { type, token, data }, JsonOptions);
 
         // Connect, encrypt, send, and wait for the answer
-        return await _socket.SendTextAsync(requestJson);
+        string reply = await _socket.SendTextAsync(requestJson);
+
+        // Step 16.6: did the server say this session has ended? Every request except the network ones passes through
+        // here (sign-in, projects, classes, users), so this one line covers all of them
+        CheckForEndedSession(reply);
+
+        // Hand the answer to the method that asked
+        return reply;
     }
 
     // Purpose: Sends one action and turns the answer into an AuthResult.
