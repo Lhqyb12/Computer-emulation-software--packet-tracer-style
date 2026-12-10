@@ -1,8 +1,9 @@
 using System;                      // EventHandler
 using NetSim.Application.Common;   // OperationResult - a "success / failure + why" answer
 using System.Collections.Generic;  // IReadOnlyList (step 18)
-using NetSim.Core.Devices;         // NetworkDevice, Switch
-using NetSim.Core.Simulation;      // MacTableEntry (step 18)
+using NetSim.Core.Devices;         // NetworkDevice, Switch, IArpDevice (step 19)
+using NetSim.Core.Networking;      // IPv4Address (step 19)
+using NetSim.Core.Simulation;      // MacTableEntry (step 18), ArpCacheEntry (step 19)
 
 namespace NetSim.Application.Services;   // the "address" of this file: the Services part of the Application layer
 
@@ -52,4 +53,27 @@ public interface ISimulationService
     // Precondition:  receives networkSwitch - a switch (not null).
     // Postcondition: returns nothing - the table is empty; the switch learns again from the next frames.
     void ClearMacTable(Switch networkSwitch);
+
+    // ----- ARP (step 19) -----
+
+    // Purpose:       A device looks for the MAC address of an IP address (the "Find MAC (ARP)" button).
+    // Precondition:  receives device - a device of the open network that speaks IP (PC, laptop, server, router);
+    //                targetIp - the IP address whose MAC address is wanted.
+    // Postcondition: returns Success when the answer was already in the device's ARP table (ActivityReported says it),
+    //                or the ARP question was sent to everyone (the answer arrives with the next ticks). When the target is
+    //                in another network, the question is about the device's default gateway. Failure with the reason
+    //                when it can't be done (not in the open network, not an IP device, its own address, no connected
+    //                port with an IP address, another network and no gateway).
+    OperationResult FindMacAddress(NetworkDevice device, IPv4Address targetIp);
+
+    // Purpose:       Gives the lines of a device's ARP table that are still true.
+    // Precondition:  receives device - a device that speaks IP (not null).
+    // Postcondition: returns the lines, sorted by IP address (old lines, and lines of ports that are off / have no cable,
+    //                are removed first).
+    IReadOnlyList<ArpCacheEntry> GetArpTable(IArpDevice device);
+
+    // Purpose:       Empties a device's ARP table ("Clear table").
+    // Precondition:  receives device - a device that speaks IP (not null).
+    // Postcondition: returns nothing - the table is empty; the device asks again next time.
+    void ClearArpTable(IArpDevice device);
 }

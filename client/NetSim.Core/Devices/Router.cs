@@ -7,8 +7,12 @@ namespace NetSim.Core.Devices;   // the namespace = the "address" of the classes
 // A router - connects different networks and passes packets between them.
 // Its routing table is added later (Part 4, routing).
 // ": NetworkDevice" = it is a network device (not an end device - it passes traffic between others)
-public class Router : NetworkDevice
+public class Router : NetworkDevice, IArpDevice   // "IArpDevice" = it speaks IP, so it finds MAC addresses with ARP (step 19)
 {
+    // Step 19: the router's ARP code and ARP table - the SAME class the end devices use (🧩 composition). A router answers
+    // ARP questions about the address of each of its ports: it is the default gateway the PCs ask about
+    public ArpHandler Arp { get; } = new();
+
     // Purpose: Builds a new Router with a new id.
     // Input:   name - the device name.
     // Output:  none (a constructor). Passes the name and DeviceType.Router on to NetworkDevice
@@ -37,23 +41,32 @@ public class Router : NetworkDevice
     // Purpose:       What a router does with a frame that reached it (step 17 - its own answer to NetworkDevice's
     //                abstract ReceiveFrame).
     // Precondition:  receives inPort - the port it arrived on; frame - the frame; context - what it may do with it.
-    // Postcondition: returns nothing. The frame is taken when it is addressed to THIS port's MAC address or to everyone
-    //                (broadcast); otherwise it is dropped.
+    // Postcondition: returns nothing. A frame for another device is dropped. A frame addressed to THIS port's MAC address
+    //                or to everyone (broadcast): an ARP message inside is handed to the ARP code (step 19 - it answers a
+    //                question about this port's address and ignores the rest); anything else is taken.
     // Unlike a switch, a router NEVER floods a frame to its other ports - and it does not pass on broadcasts at all: that
-    // is exactly what separates two networks. In step 21 it will look inside the frames it takes (the IP packet) and send
-    // them on towards another network - in a NEW frame, with new MAC addresses
+    // is exactly what separates two networks (so an ARP question never leaves its own network). In step 21 it will look
+    // inside the frames it takes (the IP packet) and send them on towards another network - in a NEW frame, with new MAC
+    // addresses
     protected internal override void ReceiveFrame(NetworkInterface inPort, EthernetFrame frame, IFrameContext context)
     {
-        // For everyone, or for this very port -> take it
-        if (frame.IsBroadcast || frame.Destination == inPort.MacAddress)
-        {
-            context.Accept(inPort, frame);
-        }
         // For another device -> not the router's business
-        else
+        if (!frame.IsBroadcast && frame.Destination != inPort.MacAddress)
         {
             context.Drop(inPort, frame, "not addressed to this router port");
+            return;
         }
+
+        // Step 19: an ARP message inside? The ARP code decides (answer / remember / ignore) - and it never sends anything
+        // out of another port, so the question stays in this network
+        if (frame.Payload is ArpPacket arp)
+        {
+            Arp.Receive(inPort, frame, arp, context);
+            return;
+        }
+
+        // Anything else for this port, or for everyone -> take it
+        context.Accept(inPort, frame);
     }
 
     // ----- The router's own settings (step 13) -----

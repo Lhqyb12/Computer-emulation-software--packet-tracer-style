@@ -3,6 +3,7 @@ using NetSim.Core.Networking;    // NetworkInterface, ConnectionType, MacAddress
 using NetSim.Core.Persistence;   // NetworkSnapshotWriter, NetworkSnapshotReader
 using NetSim.Core.Simulation;    // SimulationEngine, EthernetFrame, TestPayload, MacAddressTable
 using NetSim.Core.Topology;      // Network
+using static NetSim.Core.Tests.TestNetwork;   // Add, FreePort, Cable, To, Broadcast - the shared helpers (step 19)
 
 namespace NetSim.Core.Tests;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
 
@@ -12,46 +13,7 @@ namespace NetSim.Core.Tests;   // the namespace = the "address" of the classes i
 // simulation time moves exactly 400 ms per tick.
 public class SwitchLearningTests
 {
-    // ----- Building small networks (the same helpers as in SimulationEngineTests) -----
-
-    // Purpose:       Adds a device of the given kind to the network.
-    // Precondition:  receives network; kind; name.
-    // Postcondition: returns the new device, with its starting ports.
-    private static NetworkDevice Add(Network network, DeviceType kind, string name)
-    {
-        var device = NetworkDeviceFactory.Create(kind, name);
-        network.AddDevice(device);
-        return device;
-    }
-
-    // Purpose:       Finds a device's first free Ethernet port (one that has a MAC address and no cable yet).
-    // Precondition:  receives device.
-    // Postcondition: returns the port (the test fails if there is none).
-    private static NetworkInterface FreePort(NetworkDevice device) =>
-        device.Interfaces.First(p => p.MacAddress is not null && !p.IsConnected);
-
-    // Purpose:       Connects two devices with a cable of the right kind, so the link is up.
-    // Precondition:  receives network; a, b - the devices; crossover - true for two devices of the same kind.
-    // Postcondition: returns the two ports that were used (a's, b's).
-    private static (NetworkInterface A, NetworkInterface B) Cable(Network network, NetworkDevice a, NetworkDevice b, bool crossover = false)
-    {
-        var portA = FreePort(a);
-        var portB = FreePort(b);
-        network.Connect(portA, portB, crossover ? ConnectionType.CopperCrossover : ConnectionType.CopperStraightThrough);
-        return (portA, portB);
-    }
-
-    // Purpose:       Builds a frame from one port to another port's MAC address (to ONE device).
-    // Precondition:  receives from - the sending port; to - the port whose address is the destination.
-    // Postcondition: returns the frame.
-    private static EthernetFrame To(NetworkInterface from, NetworkInterface to) =>
-        new(from.MacAddress!.Value, to.MacAddress!.Value, new TestPayload(from.Device.Name));
-
-    // Purpose:       Builds a frame from a port to everyone (broadcast).
-    // Precondition:  receives from - the sending port.
-    // Postcondition: returns the frame.
-    private static EthernetFrame Broadcast(NetworkInterface from) =>
-        new(from.MacAddress!.Value, MacAddress.Broadcast, new TestPayload(from.Device.Name));
+    // (Building small networks: Add, FreePort, Cable, To, Broadcast - in TestNetwork, shared by every test file since step 19)
 
     // The engine of a test, and the names of the devices that took / dropped frames - filled by its events
     private sealed class Recorder

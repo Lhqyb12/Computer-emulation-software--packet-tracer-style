@@ -117,6 +117,65 @@
             </StackPanel>
           </Border>
 
+          <!-- ===== Section: ARP (step 19) - find the MAC address of an IP address, and the device's ARP table =====
+               IsVisible = HasArp: shown only for a device that speaks IP (PC, laptop, server, router) - not for a switch -->
+          <TextBlock Text="ARP" Classes="Label" IsVisible="{Binding HasArp}" />
+          <Border Classes="GroupContainer" IsVisible="{Binding HasArp}">
+            <StackPanel Spacing="{DynamicResource Space.SM}">
+
+              <!-- The address to look for, and the button. Grid: the box takes the room that is left, the button its own width -->
+              <TextBlock Text="Find the MAC address of" Classes="Label" />
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox Grid.Column="0" Text="{Binding ArpTargetInput, Mode=TwoWay}" PlaceholderText="e.g. 192.168.1.20" MaxLength="15"
+                         Classes.Error="{Binding ArpError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <Button Grid.Column="1" Content="Find MAC (ARP)" Classes="Primary" Command="{Binding FindMacAddressCommand}"
+                        ToolTip.Tip="Ask everyone in the network who has this IP address - watch the status line at the top" />
+              </Grid>
+
+              <!-- Why it was refused - the red box, visible only while ArpError has text -->
+              <Border Classes="Notification Error"
+                      IsVisible="{Binding ArpError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock Text="{Binding ArpError}" Classes="Body" TextWrapping="Wrap" />
+              </Border>
+
+              <!-- The ARP table: one row per learned address. Each row = two lines: "IP  ->  MAC" and, under it, "port · age" -->
+              <TextBlock Text="ARP table" Classes="Label" />
+              <ItemsControl ItemsSource="{Binding ArpTableRows}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <StackPanel Spacing="6" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="vm:ArpTableRow">
+                    <StackPanel Spacing="0">
+                      <!-- StringFormat puts the two values into one text, e.g. "192.168.1.20  →  00:AA:BB:CC:DD:EE" -->
+                      <TextBlock Classes="Caption" FontWeight="SemiBold">
+                        <TextBlock.Text>
+                          <MultiBinding StringFormat="{}{0}  →  {1}">
+                            <Binding Path="IpAddressText" />
+                            <Binding Path="MacAddressText" />
+                          </MultiBinding>
+                        </TextBlock.Text>
+                      </TextBlock>
+                      <TextBlock Text="{Binding DetailsText}" Classes="Caption" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+
+              <!-- The table is empty - say so. "!" = NOT: shown while HasArpTableRows is false -->
+              <TextBlock Text="No addresses learned yet. Type an IP address above and press Find MAC (ARP)."
+                         Classes="Caption" TextWrapping="Wrap" IsVisible="{Binding !HasArpTableRows}" />
+
+              <!-- Clear table -> ClearArpTableCommand (from ClearArpTable()) -->
+              <Button Content="Clear table" Classes="Secondary" HorizontalAlignment="Right"
+                      Command="{Binding ClearArpTableCommand}"
+                      ToolTip.Tip="Forget every learned address - the device asks again next time" />
+
+            </StackPanel>
+          </Border>
+
           <!-- ===== Section: MAC ADDRESS TABLE (step 18) - which address the switch learned behind which port =====
                IsVisible = IsSwitch: the whole section is shown only for a switch. It is read again every half second -->
           <TextBlock Text="MAC ADDRESS TABLE" Classes="Label" IsVisible="{Binding IsSwitch}" />

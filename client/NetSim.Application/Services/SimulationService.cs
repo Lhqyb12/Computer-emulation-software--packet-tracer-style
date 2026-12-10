@@ -3,6 +3,7 @@ using System.Collections.Generic;  // IReadOnlyList (step 18)
 using System.Linq;                 // Where - keep only the ports that can send
 using NetSim.Application.Common;   // OperationResult, OperationErrorType
 using NetSim.Application.State;    // IApplicationState - the open network
+using NetSim.Core.Common.Exceptions; // DomainException - the ARP code's "can't do it, and why" (step 19)
 using NetSim.Core.Devices;         // NetworkDevice
 using NetSim.Core.Networking;      // MacAddress
 using NetSim.Core.Simulation;      // SimulationEngine, EthernetFrame, TestPayload, SimulationEventArgs, MacTableEntry
@@ -117,6 +118,74 @@ public sealed class SimulationService : ISimulationService, IDisposable
     {
         ArgumentNullException.ThrowIfNull(networkSwitch);
         networkSwitch.MacTable.Clear();
+    }
+
+    // ----- ARP (step 19) -----
+
+    // Purpose:       A device looks for the MAC address of an IP address (see ISimulationService).
+    // Precondition:  receives device - a device of the open network (not null); targetIp. On the UI thread.
+    // Postcondition: returns Success (already known, or the question was sent) or Failure with the reason.
+    public OperationResult FindMacAddress(NetworkDevice device, IPv4Address targetIp)
+    {
+        ArgumentNullException.ThrowIfNull(device);   // null is not allowed
+
+        // The device must be in the open network (a device from a closed project can't send anything)
+        if (_applicationState.CurrentNetwork is not { } network || !network.ContainsDevice(device))
+        {
+            return OperationResult.Failure(OperationErrorType.InvalidState, "This device is not in the open network.");
+        }
+
+        // Only a device that speaks IP has ARP. "is not IArpDevice arpDevice" = it is not - otherwise keep it as one
+        if (device is not IArpDevice arpDevice)
+        {
+            return OperationResult.Failure(OperationErrorType.InvalidState, $"{device.Name} does not use IP addresses, so it has no ARP.");
+        }
+
+        // The ARP code decides: which port, about which address, already known or not.
+        // It throws DomainException with a clear reason when it can't be done - turn that into a failure answer
+        ArpRequestPlan plan;
+        try
+        {
+            plan = arpDevice.Arp.Start(device.Interfaces, targetIp, _engine.SimulationTime);
+        }
+        catch (DomainException ex)
+        {
+            return OperationResult.Failure(OperationErrorType.ValidationError, ex.Message);
+        }
+
+        // Another network - the line starts by saying that the question is about the default gateway instead (the router
+        // is the next step there). One line, because the status line shows only the last one. "? :" = if ... then ... else
+        var gatewayNote = plan.ViaGateway ? $"{targetIp} is in another network, so the question is about the gateway. " : "";
+
+        // Already in the ARP table - nothing is sent
+        if (plan.Known is { } known)
+        {
+            ActivityReported?.Invoke(this, $"{gatewayNote}{device.Name} already knows from its ARP table: {known.IpAddress} is at {known.MacAddress}");
+            return OperationResult.Success();
+        }
+
+        // Not known - send the question to everyone. The answer (if anybody has that address) arrives with the next ticks
+        _engine.Send(plan.Port, plan.Request!);
+        ActivityReported?.Invoke(this, $"{gatewayNote}{device.Name} asks everyone: who has {plan.AskedIp}?");
+        return OperationResult.Success();
+    }
+
+    // Purpose:       Gives the lines of a device's ARP table that are still true (see ISimulationService).
+    // Precondition:  receives device (not null). On the UI thread.
+    // Postcondition: returns the lines, sorted by IP address.
+    public IReadOnlyList<ArpCacheEntry> GetArpTable(IArpDevice device)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        return device.Arp.Cache.GetEntries(_engine.SimulationTime);   // "now" = the simulation time
+    }
+
+    // Purpose:       Empties a device's ARP table (see ISimulationService).
+    // Precondition:  receives device (not null). On the UI thread.
+    // Postcondition: returns nothing - the table is empty.
+    public void ClearArpTable(IArpDevice device)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        device.Arp.Cache.Clear();
     }
 
     // Purpose:       Stops listening (called by the DI scope on sign-out).

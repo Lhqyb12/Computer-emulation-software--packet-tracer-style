@@ -116,9 +116,31 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
     // The table's lines (MacTableRow - text only). Filled again by RefreshMacTable
     public ObservableCollection<MacTableRow> MacTableRows { get; } = [];
 
-    // Reads the table again every half second while a switch is shown - so new lines appear, ages go up, and old lines
-    // disappear by themselves. A DispatcherTimer runs its Tick on the UI thread - the thread the table belongs to
-    private readonly DispatcherTimer _macTableTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    // ----- ARP (step 19) - shown for a device that speaks IP (PC, laptop, server, router) -----
+
+    // Does the shown device speak IP (IArpDevice)? true = the ARP section is visible
+    [ObservableProperty]
+    private bool _hasArp;
+
+    // The "IP address" box of "Find MAC (ARP)". Plain text - checked only when the button is pressed
+    [ObservableProperty]
+    private string _arpTargetInput = string.Empty;
+
+    // Why "Find MAC (ARP)" was refused (e.g. "...is in another network, and no default gateway is set"), or null
+    [ObservableProperty]
+    private string? _arpError;
+
+    // Has the ARP table at least one line? false = the panel says "No addresses learned yet" instead
+    [ObservableProperty]
+    private bool _hasArpTableRows;
+
+    // The ARP table's lines (ArpTableRow - text only). Filled again by RefreshArpTable
+    public ObservableCollection<ArpTableRow> ArpTableRows { get; } = [];
+
+    // Reads the shown device's tables again every half second (the switch's MAC table - step 18; the ARP table - step 19)
+    // - so new lines appear, ages go up, and old lines disappear by themselves. It runs only while one of them is shown.
+    // A DispatcherTimer runs its Tick on the UI thread - the thread the tables belong to
+    private readonly DispatcherTimer _tablesTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
 
     // The port lines (one DeviceInterfaceItem per port). "= []" = it starts empty and is never replaced - only filled again
     public ObservableCollection<DeviceInterfaceItem> Interfaces { get; } = [];
@@ -162,7 +184,7 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         _connectionService.ConnectionsChanged += OnConnectionsChanged;        // a cable added / removed -> the "connected to" texts change
         _itemsState.ItemsChanged += OnItemsChanged;                           // the device may have been removed -> close the panel
         _deviceService.InterfacesChanged += OnInterfacesChanged;              // step 10: a port's address / gateway changed -> show it
-        _macTableTimer.Tick += OnMacTableTimerTick;                           // step 18: every half second -> read the MAC table again
+        _tablesTimer.Tick += OnTablesTimerTick;                               // steps 18-19: every half second -> read the tables again
     }
 
     // Purpose:       Opens the panel on one device (called on a double-click on the canvas).
@@ -182,7 +204,7 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         CanConfigureIPv4 = device.CanHaveIPv4Address;                             // step 12: the device answers (Switch says false)
         UsesDefaultGateway = device.UsesDefaultGateway;                           // step 12: the device answers (EndDevice says true)
         LoadInterfaces();                                                         // build its port lines
-        ShowMacTableSection();                                                    // step 18: the MAC table - for a switch only
+        ShowTableSections();                                                      // steps 18-19: the MAC table (switch) / ARP (IP devices)
         IsOpen = true;                                                            // show the panel
     }
 
@@ -195,7 +217,7 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
     {
         _device = null;          // no device is shown any more
         LoadInterfaces();        // _device is null now -> empties both port lists and the three IP boxes (step 10)
-        ShowMacTableSection();   // step 18: _device is null now -> hides the MAC table and stops its timer
+        ShowTableSections();     // steps 18-19: _device is null now -> hides the MAC table and ARP, and stops the timer
         NameError = null;        // no error
         IsOpen = false;          // hide the panel
     }
@@ -382,17 +404,44 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         _connectionService.ConnectionsChanged -= OnConnectionsChanged;
         _itemsState.ItemsChanged -= OnItemsChanged;
         _deviceService.InterfacesChanged -= OnInterfacesChanged;   // step 10
-        _macTableTimer.Stop();                                     // step 18: the timer must not go on after the screen is left
-        _macTableTimer.Tick -= OnMacTableTimerTick;
+        _tablesTimer.Stop();                                       // steps 18-19: the timer must not go on after the screen is left
+        _tablesTimer.Tick -= OnTablesTimerTick;
+    }
+
+    // ----- The tables of the shown device (steps 18-19) -----
+
+    // Purpose:       Shows or hides the MAC ADDRESS TABLE section (switch) and the ARP section (IP devices) for the shown
+    //                device, and runs the timer only while one of them is shown.
+    // Precondition:  receives nothing (uses the shown device).
+    // Postcondition: returns nothing. Each section is visible and filled, or hidden and empty; the timer runs only when
+    //                a section is visible.
+    private void ShowTableSections()
+    {
+        ShowMacTableSection();   // step 18
+        ShowArpSection();        // step 19
+
+        // "||" = OR: a section is shown -> refresh it every half second; none -> no need for the timer
+        if (IsSwitch || HasArp)
+            _tablesTimer.Start();
+        else
+            _tablesTimer.Stop();
+    }
+
+    // Purpose:       The timer's tick - every half second while a table is shown.
+    // Precondition:  receives sender, e - the event's values (not used). On the UI thread.
+    // Postcondition: returns nothing - the table on the screen is up to date (each Refresh does nothing for the wrong device).
+    private void OnTablesTimerTick(object? sender, EventArgs e)
+    {
+        RefreshMacTable();
+        RefreshArpTable();
     }
 
     // ----- The MAC address table (step 18) -----
 
     // Purpose:       Shows or hides the MAC ADDRESS TABLE section for the shown device.
     // Precondition:  receives nothing (uses the shown device).
-    // Postcondition: returns nothing. For a switch: the section is visible, the aging box holds its aging time, the lines
-    //                are read, and the timer runs. Otherwise (another device, or the panel closed): hidden, no lines,
-    //                and the timer stopped.
+    // Postcondition: returns nothing. For a switch: the section is visible, the aging box holds its aging time, and the
+    //                lines are read. Otherwise (another device, or the panel closed): hidden, and no lines.
     private void ShowMacTableSection()
     {
         MacAgingError = null;   // no old error from another device
@@ -403,12 +452,10 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
             IsSwitch = true;
             MacAgingInput = networkSwitch.MacAgingTimeSeconds.ToString(CultureInfo.InvariantCulture);   // e.g. "300"
             RefreshMacTable();
-            _macTableTimer.Start();
         }
         else
         {
             IsSwitch = false;
-            _macTableTimer.Stop();
             MacTableRows.Clear();
             HasMacTableRows = false;
         }
@@ -444,11 +491,6 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
 
         HasMacTableRows = MacTableRows.Count > 0;
     }
-
-    // Purpose:       The timer's tick - every half second while a switch is shown.
-    // Precondition:  receives sender, e - the event's values (not used). On the UI thread.
-    // Postcondition: returns nothing - the table on the screen is up to date.
-    private void OnMacTableTimerTick(object? sender, EventArgs e) => RefreshMacTable();
 
     // Purpose:       The "Clear table" button - empties the shown switch's MAC table.
     // Precondition:  receives nothing. A switch should be shown.
@@ -494,6 +536,104 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         {
             MacAgingError = result.ErrorMessage;
         }
+    }
+
+    // ----- ARP (step 19) -----
+
+    // Purpose:       Shows or hides the ARP section for the shown device.
+    // Precondition:  receives nothing (uses the shown device).
+    // Postcondition: returns nothing. For a device that speaks IP: the section is visible and its table is read.
+    //                Otherwise (a switch, or the panel closed): hidden, and no lines. The IP box and the error start empty.
+    private void ShowArpSection()
+    {
+        ArpError = null;                  // no old error from another device
+        ArpTargetInput = string.Empty;    // nor its typed address
+
+        // "is IArpDevice" = the shown device speaks IP (a PC, laptop, server or router) - it has an ARP table
+        HasArp = _device is IArpDevice;
+
+        if (HasArp)
+        {
+            RefreshArpTable();
+        }
+        else
+        {
+            ArpTableRows.Clear();
+            HasArpTableRows = false;
+        }
+    }
+
+    // Purpose:       Reads the shown device's ARP table again, and shows it.
+    // Precondition:  receives nothing (uses the shown device). On the UI thread.
+    // Postcondition: returns nothing - ArpTableRows holds one row per line that is still true (nothing is rebuilt when the
+    //                rows are the same as before); HasArpTableRows says if there are any.
+    private void RefreshArpTable()
+    {
+        // Not a device that speaks IP - nothing to read. Otherwise keep it as an IArpDevice in "arpDevice"
+        if (_device is not IArpDevice arpDevice)
+            return;
+
+        var now = _simulation.SimulationTime;   // the simulation time - the ages are counted from it
+
+        // Turn each line into text: the IP address, its MAC address, and "port · age", e.g. "Fa0 · 12s"
+        var rows = _simulation.GetArpTable(arpDevice)
+            .Select(e => new ArpTableRow(
+                e.IpAddress.ToString(),
+                e.MacAddress.ToString(),
+                $"{e.Port.ShortName} · {(int)(now - e.LearnedAt).TotalSeconds}s"))
+            .ToList();
+
+        // The same rows as on the screen? (records compare by value) - then leave the list alone
+        if (rows.SequenceEqual(ArpTableRows))
+            return;
+
+        ArpTableRows.Clear();
+        foreach (var row in rows)
+            ArpTableRows.Add(row);
+
+        HasArpTableRows = ArpTableRows.Count > 0;
+    }
+
+    // Purpose:       The "Find MAC (ARP)" button - the shown device looks for the MAC address of the typed IP address.
+    // Precondition:  receives nothing (uses ArpTargetInput). A device that speaks IP should be shown.
+    // Postcondition: returns nothing. The answer was already in the ARP table, or the ARP question is on its way (the
+    //                status line at the top shows what happens, and the table fills when the answer arrives); or ArpError
+    //                says why not.
+    // [RelayCommand] = CommunityToolkit makes "FindMacAddressCommand", which the button calls
+    [RelayCommand]
+    private void FindMacAddress()
+    {
+        // No device shown - nothing to do
+        if (_device is null)
+            return;
+
+        // Is the typed text an IP address? "out var targetIp" = the address, when it is one
+        if (!IPv4Address.TryParse(ArpTargetInput, out var targetIp))
+        {
+            ArpError = "Type an IP address as four numbers from 0 to 255 with dots, e.g. 192.168.1.20.";
+            return;
+        }
+
+        // The service checks everything and sends the question (or finds it in the table)
+        var result = _simulation.FindMacAddress(_device, targetIp);
+
+        // "? :" = success -> no error; failure -> the reason
+        ArpError = result.IsSuccess ? null : result.ErrorMessage;
+        RefreshArpTable();   // a line may have been removed on the way (too old) - show it at once
+    }
+
+    // Purpose:       The ARP section's "Clear table" button - empties the shown device's ARP table.
+    // Precondition:  receives nothing. A device that speaks IP should be shown.
+    // Postcondition: returns nothing - the table is empty (the device asks again next time).
+    // [RelayCommand] = CommunityToolkit makes "ClearArpTableCommand", which the button calls
+    [RelayCommand]
+    private void ClearArpTable()
+    {
+        if (_device is not IArpDevice arpDevice)
+            return;
+
+        _simulation.ClearArpTable(arpDevice);
+        RefreshArpTable();   // show it empty at once, without waiting for the timer
     }
 
     // Purpose:       Builds the port lines of the shown device again, keeping the port picked in IP SETTINGS.
