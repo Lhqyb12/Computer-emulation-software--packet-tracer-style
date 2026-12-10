@@ -1,6 +1,8 @@
 using System;                      // EventHandler
 using NetSim.Application.Common;   // OperationResult - a "success / failure + why" answer
-using NetSim.Core.Devices;         // NetworkDevice
+using System.Collections.Generic;  // IReadOnlyList (step 18)
+using NetSim.Core.Devices;         // NetworkDevice, Switch
+using NetSim.Core.Simulation;      // MacTableEntry (step 18)
 
 namespace NetSim.Application.Services;   // the "address" of this file: the Services part of the Application layer
 
@@ -34,4 +36,20 @@ public interface ISimulationService
     // Raised (always on the UI thread) with one short line for every frame that reached a device or was dropped,
     // e.g. "PC2 received: Test message from PC1" or "PC3 dropped a frame: not addressed to this device"
     event EventHandler<string>? ActivityReported;
+
+    // ----- A switch's MAC address table (step 18) -----
+
+    // The simulation time - how long the simulation clock has been running. It stands still while paused
+    TimeSpan SimulationTime { get; }
+
+    // Purpose:       Gives the lines of a switch's MAC address table that are still true.
+    // Precondition:  receives networkSwitch - a switch (not null).
+    // Postcondition: returns the lines, sorted by port (lines that are too old, or whose port is off / has no cable, are
+    //                removed first - so the screen never shows a line that is not true).
+    IReadOnlyList<MacTableEntry> GetMacTable(Switch networkSwitch);
+
+    // Purpose:       Empties a switch's MAC address table ("Clear table").
+    // Precondition:  receives networkSwitch - a switch (not null).
+    // Postcondition: returns nothing - the table is empty; the switch learns again from the next frames.
+    void ClearMacTable(Switch networkSwitch);
 }

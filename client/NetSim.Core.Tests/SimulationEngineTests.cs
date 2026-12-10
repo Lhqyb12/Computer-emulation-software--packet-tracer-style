@@ -122,8 +122,8 @@ public class SimulationEngineTests
     }
 
     [Fact]
-    // Purpose:       Test - a frame for ONE device is taken by it and dropped by the others (the switch still floods,
-    //                because it does not learn addresses until step 18).
+    // Purpose:       Test - a frame for ONE device is taken by it and dropped by the others (the switch floods it, because
+    //                PC2 has not sent anything yet, so the switch has not learned where it is - see SwitchLearningTests).
     // Precondition:  receives nothing.
     // Postcondition: returns nothing - the test passes or fails.
     public void A_frame_for_one_device_is_taken_only_by_it()
@@ -327,7 +327,8 @@ public class SimulationEngineTests
     //                is lost (the queue's lock works - producer-consumer).
     // Precondition:  receives nothing.
     // Postcondition: returns nothing - the test passes or fails.
-    public void Many_threads_sending_at_once_lose_nothing()
+    // "async Task" = the test can "await" (wait without blocking a thread) - xUnit waits for it to finish
+    public async Task Many_threads_sending_at_once_lose_nothing()
     {
         var network = new Network("Test");
         var pc1 = Add(network, DeviceType.Pc, "PC1");
@@ -347,7 +348,7 @@ public class SimulationEngineTests
             for (int i = 0; i < perThread; i++)
                 engine.Send(port1, new EthernetFrame(port1.MacAddress!.Value, port2.MacAddress!.Value, new TestPayload("PC1")));
         })).ToArray();
-        Task.WaitAll(senders);
+        await Task.WhenAll(senders);   // wait until all 8 have finished sending (without blocking this thread)
 
         // Every single one arrives
         Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref accepted) == threads * perThread, TimeSpan.FromSeconds(10)),

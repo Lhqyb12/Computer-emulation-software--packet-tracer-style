@@ -117,6 +117,59 @@
             </StackPanel>
           </Border>
 
+          <!-- ===== Section: MAC ADDRESS TABLE (step 18) - which address the switch learned behind which port =====
+               IsVisible = IsSwitch: the whole section is shown only for a switch. It is read again every half second -->
+          <TextBlock Text="MAC ADDRESS TABLE" Classes="Label" IsVisible="{Binding IsSwitch}" />
+          <Border Classes="GroupContainer" IsVisible="{Binding IsSwitch}">
+            <StackPanel Spacing="{DynamicResource Space.SM}">
+
+              <!-- The column titles. Grid with three columns: the address takes the room that is left ("*"), the port and
+                   the age are fixed widths, so every row below lines up with them -->
+              <Grid ColumnDefinitions="*,56,40" IsVisible="{Binding HasMacTableRows}">
+                <TextBlock Grid.Column="0" Text="MAC address" Classes="Caption" FontWeight="SemiBold" />
+                <TextBlock Grid.Column="1" Text="Port" Classes="Caption" FontWeight="SemiBold" />
+                <TextBlock Grid.Column="2" Text="Age" Classes="Caption" FontWeight="SemiBold" HorizontalAlignment="Right" />
+              </Grid>
+
+              <!-- One row per line of the table (MacTableRow). The same three columns as the titles -->
+              <ItemsControl ItemsSource="{Binding MacTableRows}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="vm:MacTableRow">
+                    <Grid ColumnDefinitions="*,56,40">
+                      <TextBlock Grid.Column="0" Text="{Binding MacAddressText}" Classes="Caption" />
+                      <TextBlock Grid.Column="1" Text="{Binding PortText}" Classes="Caption" />
+                      <TextBlock Grid.Column="2" Text="{Binding AgeText}" Classes="Caption" HorizontalAlignment="Right" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+
+              <!-- The table is empty - say so. "!" = NOT: shown while HasMacTableRows is false -->
+              <TextBlock Text="The switch has not learned any address yet. Send a message through it."
+                         Classes="Caption" TextWrapping="Wrap" IsVisible="{Binding !HasMacTableRows}" />
+
+              <!-- Clear table -> ClearMacTableCommand (from ClearMacTable()) -->
+              <Button Content="Clear table" Classes="Secondary" HorizontalAlignment="Right"
+                      Command="{Binding ClearMacTableCommand}"
+                      ToolTip.Tip="Forget every learned address - the switch learns them again from the next frames" />
+
+              <!-- The aging time: how long the switch remembers an address it has not heard from again -->
+              <TextBlock Text="Aging time (seconds)" Classes="Label" />
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox Grid.Column="0" Text="{Binding MacAgingInput, Mode=TwoWay}" PlaceholderText="e.g. 300" MaxLength="9"
+                         Classes.Error="{Binding MacAgingError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <Button Grid.Column="1" Content="Apply" Classes="Primary" Command="{Binding ApplyMacAgingCommand}" />
+              </Grid>
+
+              <!-- Why the aging time was refused - the red box, visible only while MacAgingError has text -->
+              <Border Classes="Notification Error"
+                      IsVisible="{Binding MacAgingError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock Text="{Binding MacAgingError}" Classes="Body" TextWrapping="Wrap" />
+              </Border>
+
+            </StackPanel>
+          </Border>
+
           <!-- ===== Section: PORTS - one card per port ===== -->
           <TextBlock Text="PORTS" Classes="Label" />
 

@@ -99,6 +99,19 @@ public sealed class SimulationEngine : IDisposable
         }
     }
 
+    // Step 18: the simulation time - how long the clock has been running (ticks x tick length). It stands still while the
+    // simulation is paused. Read under the lock, because the clock thread changes the tick counter
+    public TimeSpan SimulationTime
+    {
+        get
+        {
+            lock (_queueLock)
+            {
+                return _tickInterval * _currentTick;
+            }
+        }
+    }
+
     // Purpose:       Starts the clock (or lets a paused clock go on).
     // Precondition:  receives nothing.
     // Postcondition: returns nothing - the clock thread exists and ticks every _tickInterval.
@@ -139,9 +152,11 @@ public sealed class SimulationEngine : IDisposable
     {
         // The frames that arrive in this tick - taken out of the shared queue under the lock
         List<FrameInTransit> arriving;
+        TimeSpan now;   // step 18: the simulation time of this tick - handed to the devices with the frames
         lock (_queueLock)
         {
             _currentTick++;                                                        // time moves on
+            now = _tickInterval * _currentTick;                                    // step 18: what time it is now
             arriving = _inTransit.Where(f => f.ArrivalTick <= _currentTick).ToList();   // the ones due now
             _inTransit.RemoveAll(f => f.ArrivalTick <= _currentTick);              // off the cables
         }
@@ -155,7 +170,7 @@ public sealed class SimulationEngine : IDisposable
         {
             foreach (var frame in arriving)
             {
-                Deliver(frame);
+                Deliver(frame, now);
             }
         });
     }
@@ -257,10 +272,11 @@ public sealed class SimulationEngine : IDisposable
     }
 
     // Purpose:       Hands a frame that reached the end of its cable to the device there.
-    // Precondition:  receives travel - the frame and where it came from. Owner thread only.
+    // Precondition:  receives travel - the frame and where it came from; now - the simulation time of this tick (step 18).
+    //                Owner thread only.
     // Postcondition: returns nothing - the device at the other end decided (ReceiveFrame); or, when the cable changed on
     //                the way (unplugged, link down, the far port turned off), the frame was dropped.
-    private void Deliver(FrameInTransit travel)
+    private void Deliver(FrameInTransit travel, TimeSpan now)
     {
         // The port at the other end of the cable the frame was sent on
         NetworkInterface target = travel.Cable.GetOtherEndpoint(travel.FromPort);
@@ -283,15 +299,18 @@ public sealed class SimulationEngine : IDisposable
         }
 
         // 🧩 POLYMORPHISM: the engine does not ask what kind of device this is - each kind decides for itself.
-        // It gets a context that remembers how many devices the frame has passed (one more now)
-        target.Device.ReceiveFrame(target, travel.Frame, new DeliveryContext(this, travel.Hops + 1));
+        // It gets a context that remembers how many devices the frame has passed (one more now), and the time
+        target.Device.ReceiveFrame(target, travel.Frame, new DeliveryContext(this, travel.Hops + 1, now));
     }
 
     // What a device receives as its IFrameContext: its decisions come back to the engine, with the frame's hop count.
-    // "private sealed class ... (SimulationEngine engine, int hops)" = a small class with a "primary constructor" - the two
-    // values in the brackets are kept for its methods
-    private sealed class DeliveryContext(SimulationEngine engine, int hops) : IFrameContext
+    // "private sealed class ... (SimulationEngine engine, int hops, TimeSpan now)" = a small class with a "primary
+    // constructor" - the values in the brackets are kept for its methods
+    private sealed class DeliveryContext(SimulationEngine engine, int hops, TimeSpan now) : IFrameContext
     {
+        // Step 18: the simulation time of the tick the frame arrived in (see IFrameContext)
+        public TimeSpan Now => now;
+
         // Purpose:       The device sends the frame on (see IFrameContext).
         // Precondition:  receives outPort; frame.
         // Postcondition: returns nothing - the engine puts it on the next cable, with the hop count.

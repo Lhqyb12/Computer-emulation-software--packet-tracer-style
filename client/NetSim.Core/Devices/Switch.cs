@@ -7,7 +7,8 @@ using NetSim.Core.Common.Exceptions;     // DomainException
 namespace NetSim.Core.Devices;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
 
 // A switch - connects devices inside one local network.
-// Its MAC address table and VLANs are added later (Part 4).
+// Step 18: it learns which MAC address sits behind which port (MacTable), and passes a frame only out of the right port.
+// VLANs are added later (Part 4).
 // ": NetworkDevice" = it is a network device (not an end device - it passes traffic between others)
 public class Switch : NetworkDevice
 {
@@ -41,15 +42,56 @@ public class Switch : NetworkDevice
     // "override" = replaces NetworkDevice's default answer (true) - the only device kind that does
     public override bool CanHaveIPv4Address => false;
 
+    // ----- The MAC address table (step 18) -----
+
+    // Which MAC address sits behind which of this switch's ports - learned from the frames that pass through it.
+    // It is NOT saved with the project (like a real switch, it starts empty and learns again within seconds); only the
+    // aging time is saved, because that is a setting
+    public MacAddressTable MacTable { get; } = new(MacAddressTable.DefaultCapacity, TimeSpan.FromSeconds(DefaultMacAgingTimeSeconds));
+
     // Purpose:       What a switch does with a frame that reached it (step 17 - its own answer to NetworkDevice's
-    //                abstract ReceiveFrame).
+    //                abstract ReceiveFrame; step 18 - it learns and decides by its MAC address table).
     // Precondition:  receives inPort - the port it arrived on; frame - the frame; context - what it may do with it.
-    // Postcondition: returns nothing. The frame was sent out of EVERY other port that is on and has a cable ("flooding");
-    //                when there is no such port, it was dropped. A switch never takes a frame for itself - it only passes
-    //                frames between the devices around it.
-    // Step 18 makes it smarter: it will LEARN which MAC address sits behind which port, and send a frame only out of the
-    // right port - flooding is what a switch does when it does not know yet (and always for broadcast)
+    // Postcondition: returns nothing. The sender's address is learned (behind inPort). Then:
+    //                to everyone (broadcast / multicast)            -> sent out of every other connected port (flooded);
+    //                to an address the table does not know         -> flooded too (the switch does not know where it is);
+    //                to an address behind the port it came in on   -> dropped (it is already on that side);
+    //                to an address behind another port             -> sent out of THAT port only.
+    //                A switch never takes a frame for itself - it only passes frames between the devices around it.
     protected internal override void ReceiveFrame(NetworkInterface inPort, EthernetFrame frame, IFrameContext context)
+    {
+        // 1. LEARN: the sender sits behind the port this frame came in on
+        MacTable.Learn(frame.Source, inPort, context.Now);
+
+        // 2. To everyone (broadcast), or to a group (multicast): always flood. "!IsUnicast" covers both
+        if (!frame.Destination.IsUnicast)
+        {
+            Flood(inPort, frame, context);
+            return;
+        }
+
+        // 3. To one device: where is it? null = the switch does not know yet
+        var outPort = MacTable.Lookup(frame.Destination, context.Now);
+
+        if (outPort is null)
+        {
+            Flood(inPort, frame, context);   // unknown - send it everywhere, the right device will take it
+        }
+        else if (ReferenceEquals(outPort, inPort))
+        {
+            // The destination is on the side the frame came from - it already got it there; sending it back makes no sense
+            context.Drop(inPort, frame, "the destination is behind the port it came in on");
+        }
+        else
+        {
+            context.Send(outPort, frame);    // known - out of the right port ONLY
+        }
+    }
+
+    // Purpose:       Floods a frame - sends it out of every other port that is on and has a cable.
+    // Precondition:  receives inPort - the port it came in on (it is not sent back there); frame; context.
+    // Postcondition: returns nothing - the frame was sent out of every such port; when there is none, it was dropped.
+    private void Flood(NetworkInterface inPort, EthernetFrame frame, IFrameContext context)
     {
         // Did the frame go out anywhere?
         bool sent = false;
@@ -97,7 +139,8 @@ public class Switch : NetworkDevice
             throw new DomainException("The MAC aging time must be above 0 seconds.");
         }
 
-        MacAgingTimeSeconds = seconds;   // keep the new value
+        MacAgingTimeSeconds = seconds;                           // keep the new value
+        MacTable.AgingTime = TimeSpan.FromSeconds(seconds);      // step 18: the table uses it from now on
     }
 
     // Purpose:       Writes the switch's own settings into the save (step 13 - its own answer to NetworkDevice's virtual method).
@@ -122,7 +165,7 @@ public class Switch : NetworkDevice
             && int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds)
             && seconds > 0)
         {
-            MacAgingTimeSeconds = seconds;   // take the saved value
+            SetMacAgingTime(seconds);   // take the saved value (step 18: through SetMacAgingTime, so the table gets it too)
         }
     }
 }

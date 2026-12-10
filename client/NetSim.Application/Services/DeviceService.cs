@@ -311,6 +311,38 @@ public sealed class DeviceService : IDeviceService
         return OperationResult.Success();
     }
 
+    // ----- A switch's MAC aging time (step 18) -----
+
+    // Purpose:       Changes how long a switch remembers a MAC address (see IDeviceService).
+    // Precondition:  receives networkSwitch - a switch of the open network (not null); seconds - the new time.
+    // Postcondition: returns success (the new time is used, the project is marked "unsaved"), or failure + why.
+    public OperationResult SetSwitchMacAgingTime(Switch networkSwitch, int seconds)
+    {
+        // If no switch was passed in (null), stop right away with a clear error
+        ArgumentNullException.ThrowIfNull(networkSwitch);
+
+        // Is a project open, and is this switch in its network? (the same check as RenameDevice)
+        var failure = CheckDeviceInOpenNetwork(networkSwitch, out _);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        // "try" = the switch refuses 0 or less with a DomainException - turn it into a failure answer instead of a crash
+        try
+        {
+            networkSwitch.SetMacAgingTime(seconds);
+        }
+        catch (DomainException ex)
+        {
+            return OperationResult.Failure(OperationErrorType.ValidationError, ex.Message);
+        }
+
+        // The setting is saved with the project - so the project now has a change that was not saved
+        _applicationState.MarkCurrentProjectDirty();
+        return OperationResult.Success();
+    }
+
     // ----- Inside helpers -----
 
     // Purpose:       Checks that a project is open and that a device belongs to its network.

@@ -8,6 +8,10 @@ namespace NetSim.Core.Simulation;   // the namespace = the "address" of the clas
 // "interface" = a list of WHAT can be done, without HOW (the engine has the class that does it)
 public interface IFrameContext
 {
+    // Step 18: the SIMULATION time when the frame arrived - how long the simulation clock has been running (ticks x tick
+    // length). It stands still while the simulation is paused. A switch uses it to know how old a learned address is
+    TimeSpan Now { get; }
+
     // Purpose:       Sends a frame out of one of the device's own ports (e.g. a switch passing a frame on).
     // Precondition:  receives outPort - a port of the device that is handling the frame; frame - the frame to send.
     // Postcondition: returns nothing - the frame is on its way (it arrives at the next clock tick), or it was dropped

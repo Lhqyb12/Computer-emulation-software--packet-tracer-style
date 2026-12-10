@@ -1,5 +1,7 @@
 using System;                              // brings in EventHandler, EventArgs, ArgumentNullException
 using System.Collections.ObjectModel;      // brings in ObservableCollection<T> - a list that tells the screen when items are added / removed
+using System.Globalization;                // brings in CultureInfo, NumberStyles - numbers read / written the same way on every computer (step 18)
+using Avalonia.Threading;                  // brings in DispatcherTimer - a timer whose Tick runs on the UI thread (step 18)
 using System.Linq;                         // brings in FirstOrDefault - "the first item that passes this test, or null" (step 10)
 using CommunityToolkit.Mvvm.ComponentModel; // brings in [ObservableProperty] - writes a property that tells the screen when it changes
 using CommunityToolkit.Mvvm.Input;         // brings in [RelayCommand] - turns a method into a Command a button can call
@@ -93,6 +95,31 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
     [ObservableProperty]
     private string? _portError;
 
+    // ----- The MAC address table (step 18) - shown only for a switch -----
+
+    // Is the shown device a switch? true = the MAC ADDRESS TABLE section is visible
+    [ObservableProperty]
+    private bool _isSwitch;
+
+    // Has the table at least one line? false = the panel shows "The switch has not learned any address yet" instead
+    [ObservableProperty]
+    private bool _hasMacTableRows;
+
+    // The aging time box, in seconds. Plain text - the user may type something that is not a number yet
+    [ObservableProperty]
+    private string _macAgingInput = string.Empty;
+
+    // Why the aging time was refused, or null
+    [ObservableProperty]
+    private string? _macAgingError;
+
+    // The table's lines (MacTableRow - text only). Filled again by RefreshMacTable
+    public ObservableCollection<MacTableRow> MacTableRows { get; } = [];
+
+    // Reads the table again every half second while a switch is shown - so new lines appear, ages go up, and old lines
+    // disappear by themselves. A DispatcherTimer runs its Tick on the UI thread - the thread the table belongs to
+    private readonly DispatcherTimer _macTableTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+
     // The port lines (one DeviceInterfaceItem per port). "= []" = it starts empty and is never replaced - only filled again
     public ObservableCollection<DeviceInterfaceItem> Interfaces { get; } = [];
 
@@ -135,6 +162,7 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         _connectionService.ConnectionsChanged += OnConnectionsChanged;        // a cable added / removed -> the "connected to" texts change
         _itemsState.ItemsChanged += OnItemsChanged;                           // the device may have been removed -> close the panel
         _deviceService.InterfacesChanged += OnInterfacesChanged;              // step 10: a port's address / gateway changed -> show it
+        _macTableTimer.Tick += OnMacTableTimerTick;                           // step 18: every half second -> read the MAC table again
     }
 
     // Purpose:       Opens the panel on one device (called on a double-click on the canvas).
@@ -154,6 +182,7 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         CanConfigureIPv4 = device.CanHaveIPv4Address;                             // step 12: the device answers (Switch says false)
         UsesDefaultGateway = device.UsesDefaultGateway;                           // step 12: the device answers (EndDevice says true)
         LoadInterfaces();                                                         // build its port lines
+        ShowMacTableSection();                                                    // step 18: the MAC table - for a switch only
         IsOpen = true;                                                            // show the panel
     }
 
@@ -166,6 +195,7 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
     {
         _device = null;          // no device is shown any more
         LoadInterfaces();        // _device is null now -> empties both port lists and the three IP boxes (step 10)
+        ShowMacTableSection();   // step 18: _device is null now -> hides the MAC table and stops its timer
         NameError = null;        // no error
         IsOpen = false;          // hide the panel
     }
@@ -352,6 +382,118 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         _connectionService.ConnectionsChanged -= OnConnectionsChanged;
         _itemsState.ItemsChanged -= OnItemsChanged;
         _deviceService.InterfacesChanged -= OnInterfacesChanged;   // step 10
+        _macTableTimer.Stop();                                     // step 18: the timer must not go on after the screen is left
+        _macTableTimer.Tick -= OnMacTableTimerTick;
+    }
+
+    // ----- The MAC address table (step 18) -----
+
+    // Purpose:       Shows or hides the MAC ADDRESS TABLE section for the shown device.
+    // Precondition:  receives nothing (uses the shown device).
+    // Postcondition: returns nothing. For a switch: the section is visible, the aging box holds its aging time, the lines
+    //                are read, and the timer runs. Otherwise (another device, or the panel closed): hidden, no lines,
+    //                and the timer stopped.
+    private void ShowMacTableSection()
+    {
+        MacAgingError = null;   // no old error from another device
+
+        // "is Switch networkSwitch" = the shown device IS a switch - keep it as a Switch in "networkSwitch"
+        if (_device is Switch networkSwitch)
+        {
+            IsSwitch = true;
+            MacAgingInput = networkSwitch.MacAgingTimeSeconds.ToString(CultureInfo.InvariantCulture);   // e.g. "300"
+            RefreshMacTable();
+            _macTableTimer.Start();
+        }
+        else
+        {
+            IsSwitch = false;
+            _macTableTimer.Stop();
+            MacTableRows.Clear();
+            HasMacTableRows = false;
+        }
+    }
+
+    // Purpose:       Reads the shown switch's MAC table again, and shows it.
+    // Precondition:  receives nothing (uses the shown device). On the UI thread.
+    // Postcondition: returns nothing - MacTableRows holds one row per line that is still true (nothing is rebuilt when the
+    //                rows are the same as before, so the screen does not flicker); HasMacTableRows says if there are any.
+    private void RefreshMacTable()
+    {
+        // Not a switch - nothing to read
+        if (_device is not Switch networkSwitch)
+            return;
+
+        var now = _simulation.SimulationTime;   // the simulation time - the ages are counted from it
+
+        // Turn each line into text. "(int)" = whole seconds only; "now - LastSeen" = how long ago it was last heard from
+        var rows = _simulation.GetMacTable(networkSwitch)
+            .Select(e => new MacTableRow(
+                e.MacAddress.ToString(),
+                e.Port.ShortName,
+                $"{(int)(now - e.LastSeen).TotalSeconds}s"))
+            .ToList();
+
+        // The same rows as on the screen? (records compare by value) - then leave the list alone
+        if (rows.SequenceEqual(MacTableRows))
+            return;
+
+        MacTableRows.Clear();
+        foreach (var row in rows)
+            MacTableRows.Add(row);
+
+        HasMacTableRows = MacTableRows.Count > 0;
+    }
+
+    // Purpose:       The timer's tick - every half second while a switch is shown.
+    // Precondition:  receives sender, e - the event's values (not used). On the UI thread.
+    // Postcondition: returns nothing - the table on the screen is up to date.
+    private void OnMacTableTimerTick(object? sender, EventArgs e) => RefreshMacTable();
+
+    // Purpose:       The "Clear table" button - empties the shown switch's MAC table.
+    // Precondition:  receives nothing. A switch should be shown.
+    // Postcondition: returns nothing - the table is empty (the switch learns again from the next frames).
+    // [RelayCommand] = CommunityToolkit makes "ClearMacTableCommand", which the button calls
+    [RelayCommand]
+    private void ClearMacTable()
+    {
+        if (_device is not Switch networkSwitch)
+            return;
+
+        _simulation.ClearMacTable(networkSwitch);
+        RefreshMacTable();   // show it empty at once, without waiting for the timer
+    }
+
+    // Purpose:       The "Apply" button of the aging time - gives the shown switch the typed number of seconds.
+    // Precondition:  receives nothing (uses MacAgingInput). A switch should be shown.
+    // Postcondition: returns nothing - the switch uses the new time (and the project is marked unsaved), or MacAgingError
+    //                says why not.
+    [RelayCommand]
+    private void ApplyMacAging()
+    {
+        if (_device is not Switch networkSwitch)
+            return;
+
+        // Is the text a whole number? "out var seconds" = the number, when it is one
+        if (!int.TryParse(MacAgingInput, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds))
+        {
+            MacAgingError = "Type the aging time as a whole number of seconds, e.g. 300.";
+            return;
+        }
+
+        // The service checks the rule (above 0), saves it, and marks the project unsaved
+        var result = _deviceService.SetSwitchMacAgingTime(networkSwitch, seconds);
+
+        if (result.IsSuccess)
+        {
+            MacAgingError = null;
+            MacAgingInput = networkSwitch.MacAgingTimeSeconds.ToString(CultureInfo.InvariantCulture);   // as saved
+            RefreshMacTable();   // a shorter time may make some lines too old right away
+        }
+        else
+        {
+            MacAgingError = result.ErrorMessage;
+        }
     }
 
     // Purpose:       Builds the port lines of the shown device again, keeping the port picked in IP SETTINGS.

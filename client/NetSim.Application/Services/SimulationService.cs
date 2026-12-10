@@ -1,10 +1,11 @@
 using System;                      // EventHandler, EventArgs, ArgumentNullException, IDisposable
+using System.Collections.Generic;  // IReadOnlyList (step 18)
 using System.Linq;                 // Where - keep only the ports that can send
 using NetSim.Application.Common;   // OperationResult, OperationErrorType
 using NetSim.Application.State;    // IApplicationState - the open network
 using NetSim.Core.Devices;         // NetworkDevice
 using NetSim.Core.Networking;      // MacAddress
-using NetSim.Core.Simulation;      // SimulationEngine, EthernetFrame, TestPayload, SimulationEventArgs
+using NetSim.Core.Simulation;      // SimulationEngine, EthernetFrame, TestPayload, SimulationEventArgs, MacTableEntry
 
 namespace NetSim.Application.Services;   // the "address" of this file: the Services part of the Application layer
 
@@ -93,6 +94,29 @@ public sealed class SimulationService : ISimulationService, IDisposable
         // Tell the user it went out (the receivers are reported as the frames arrive)
         ActivityReported?.Invoke(this, $"{device.Name} sent a test message to everyone");
         return OperationResult.Success();
+    }
+
+    // ----- A switch's MAC address table (step 18) -----
+
+    // The simulation time - read from the engine
+    public TimeSpan SimulationTime => _engine.SimulationTime;
+
+    // Purpose:       Gives the lines of a switch's table that are still true (see ISimulationService).
+    // Precondition:  receives networkSwitch - a switch (not null). On the UI thread (the table belongs to it).
+    // Postcondition: returns the lines, sorted by port.
+    public IReadOnlyList<MacTableEntry> GetMacTable(Switch networkSwitch)
+    {
+        ArgumentNullException.ThrowIfNull(networkSwitch);           // null is not allowed
+        return networkSwitch.MacTable.GetEntries(_engine.SimulationTime);   // "now" = the simulation time
+    }
+
+    // Purpose:       Empties a switch's table (see ISimulationService).
+    // Precondition:  receives networkSwitch - a switch (not null). On the UI thread.
+    // Postcondition: returns nothing - the table is empty.
+    public void ClearMacTable(Switch networkSwitch)
+    {
+        ArgumentNullException.ThrowIfNull(networkSwitch);
+        networkSwitch.MacTable.Clear();
     }
 
     // Purpose:       Stops listening (called by the DI scope on sign-out).

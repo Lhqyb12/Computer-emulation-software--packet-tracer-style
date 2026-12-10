@@ -87,4 +87,13 @@ public interface IDeviceService
     //                InterfacesChanged was raised), or failure + why (InvalidState: no project; NotFound: the port is
     //                not in the open network) - then nothing changed.
     OperationResult SetInterfaceEnabled(NetworkInterface networkInterface, bool enabled);
+
+    // ----- A switch's MAC aging time (step 18) -----
+
+    // Purpose:       Changes how long a switch remembers a MAC address it has not heard from again.
+    // Precondition:  receives networkSwitch - a switch of the open network; seconds - the new time, above 0.
+    // Postcondition: returns an OperationResult: success (the switch and its table use the new time, the project is
+    //                marked "unsaved"), or failure + why (InvalidState: no project; NotFound: the switch is not in the
+    //                open network; ValidationError: 0 seconds or less) - then nothing changed.
+    OperationResult SetSwitchMacAgingTime(Switch networkSwitch, int seconds);
 }
