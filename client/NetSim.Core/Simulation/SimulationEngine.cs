@@ -20,8 +20,9 @@ namespace NetSim.Core.Simulation;   // the namespace = the "address" of the clas
 //     it hands the work to the UI thread (_runOnOwnerThread - in the app, Avalonia's Dispatcher.Post), exactly like the
 //     autosave does (step 15). The clock thread does the timing and the queue; the UI thread touches the network.
 //
-// "sealed" = no other class can be built on this one; "IDisposable" = Dispose stops the clock thread
-public sealed class SimulationEngine : IDisposable
+// "sealed" = no other class can be built on this one; "IDisposable" = Dispose stops the clock thread;
+// "IFrameSender" (step 20) = it can put a frame on a cable - the IP code sends the start of a ping through it
+public sealed class SimulationEngine : IDisposable, IFrameSender
 {
     // How long one tick lasts by default: a frame takes one tick to cross a cable. 400 ms is slow enough to follow on
     // screen, and fast enough not to be boring. (The animation of step 26 will let the user change the speed)
@@ -83,6 +84,10 @@ public sealed class SimulationEngine : IDisposable
 
     // Raised (on the owner thread) when a frame was dropped - Reason says why
     public event EventHandler<SimulationEventArgs>? FrameDropped;
+
+    // Step 20: raised after EVERY tick, with the simulation time of that tick - on the owner (UI) thread, after the frames
+    // of the tick were handled. A ping uses it to notice that an answer is late (a timeout) even when nothing moves
+    public event EventHandler<TimeSpan>? Ticked;
 
     // true while the clock is ticking (false = paused, or never started)
     public bool IsRunning => _running.IsSet;
@@ -147,7 +152,8 @@ public sealed class SimulationEngine : IDisposable
     // Purpose:       One tick of the clock: every frame that reached the end of its cable is handed to the device there.
     // Precondition:  receives nothing. Called by the clock thread - or directly by the tests, to move time step by step.
     // Postcondition: returns nothing. The tick counter went up by 1; the frames due now are out of the queue, and their
-    //                handling was handed to the owner thread (in the tests it has already run when Tick returns).
+    //                handling was handed to the owner thread, followed by Ticked (step 20) - in the tests it has already
+    //                run when Tick returns.
     public void Tick()
     {
         // The frames that arrive in this tick - taken out of the shared queue under the lock
@@ -161,8 +167,8 @@ public sealed class SimulationEngine : IDisposable
             _inTransit.RemoveAll(f => f.ArrivalTick <= _currentTick);              // off the cables
         }
 
-        // Nothing arrives - nothing more to do (and no work handed to the UI thread for nothing)
-        if (arriving.Count == 0)
+        // Nothing arrives and nobody listens to Ticked - nothing more to do (and no work handed to the UI thread for nothing)
+        if (arriving.Count == 0 && Ticked is null)
             return;
 
         // Hand the handling to the owner thread - only it may touch the network (see the class comment)
@@ -172,6 +178,9 @@ public sealed class SimulationEngine : IDisposable
             {
                 Deliver(frame, now);
             }
+
+            // Step 20: the tick is done - tell whoever listens (e.g. a ping waiting for an answer). "?." = only when someone does
+            Ticked?.Invoke(this, now);
         });
     }
 

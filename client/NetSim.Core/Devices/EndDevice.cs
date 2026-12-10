@@ -7,11 +7,19 @@ namespace NetSim.Core.Devices;   // the namespace = the "address" of the classes
 // The base of the "end" devices - the ones at the edge of the network that use it (PC, laptop, server),
 // as opposed to devices that pass traffic between others (router, switch).
 // "abstract" = nobody builds a plain EndDevice; ": NetworkDevice" = it is a network device;
-// "IArpDevice" = it speaks IP, so it finds MAC addresses with ARP (step 19)
-public abstract class EndDevice : NetworkDevice, IArpDevice
+// "IIpDevice" = it sends and receives IP packets - it can ping and answer a ping (step 20) - and so it also finds MAC
+// addresses with ARP (IIpDevice is built on IArpDevice, step 19)
+public abstract class EndDevice : NetworkDevice, IIpDevice
 {
-    // Step 19: this device's ARP code and ARP table. 🧩 Composition - the device HAS an ArpHandler (the router has one too)
-    public ArpHandler Arp { get; } = new();
+    // Step 20: the TTL every IP packet of an end device starts with - 128, like Windows
+    public const int DefaultTtl = 128;
+
+    // Step 20: this device's IP code - and, inside it, its ARP code and ARP table (step 19).
+    // 🧩 Composition - the device HAS an IpHandler, which HAS an ArpHandler (the router has the same two)
+    public IpHandler Ip { get; } = new(DefaultTtl);
+
+    // Step 19: the ARP code - the one inside the IP code ("=>" = read it from there each time; there is only one)
+    public ArpHandler Arp => Ip.Arp;
 
     // Purpose: Builds a new end device with a new id.
     // Input:   name - the device name; deviceType - Pc, Laptop or Server.
@@ -41,9 +49,13 @@ public abstract class EndDevice : NetworkDevice, IArpDevice
     //                to NetworkDevice's abstract ReceiveFrame).
     // Precondition:  receives inPort - the port it arrived on; frame - the frame; context - what it may do with it.
     // Postcondition: returns nothing. A frame for some other device is dropped. A frame meant for this port (its MAC
-    //                address) or for everyone (broadcast): an ARP message inside is handed to the ARP code (step 19 - it
-    //                answers a question about this device and ignores the rest); anything else is taken. An end device
-    //                NEVER passes a frame on - it is the end of the road.
+    //                address) or for everyone (broadcast):
+    //                - an ARP message -> the ARP code (step 19 - it answers a question about this device and ignores the
+    //                  rest); then letters that waited for that answer go out (step 20);
+    //                - an IP packet -> the IP code (step 20 - it answers a ping, or reports a ping answer); a packet for
+    //                  another IP address is dropped - an end device never passes packets on;
+    //                - anything else is taken.
+    //                An end device NEVER passes a frame on - it is the end of the road.
     // Why drop and not just ignore: a real network card does exactly this in hardware - it reads the destination address
     // first, and throws away frames that are not for it (they reach it e.g. when a switch does not know the way yet).
     // "sealed override" = the answer for all three end devices, decided once here - Pc, Laptop and Server can't change it
@@ -61,6 +73,15 @@ public abstract class EndDevice : NetworkDevice, IArpDevice
         if (frame.Payload is ArpPacket arp)
         {
             Arp.Receive(inPort, frame, arp, context);
+            Ip.SendWaiting(context.Now, context);   // step 20: it may have brought a MAC address a letter waits for
+            return;
+        }
+
+        // Step 20: an IP packet (a "letter") inside? The IP code decides. "false" = it is for another IP address
+        if (frame.Payload is Ipv4Packet packet)
+        {
+            if (!Ip.Receive(inPort, frame, packet, context))
+                context.Drop(inPort, frame, $"the IP packet is for {packet.Destination} - not this device");
             return;
         }
 

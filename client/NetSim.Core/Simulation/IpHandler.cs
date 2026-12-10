@@ -1,0 +1,200 @@
+using NetSim.Core.Common.Exceptions;   // DomainException
+using NetSim.Core.Networking;          // NetworkInterface, IPv4Address
+
+namespace NetSim.Core.Simulation;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
+
+// Step 20: everything a device that speaks IP does with IP packets (the "letters") - in ONE class, used by every such
+// device (PC, laptop, server, router).
+// 🧩 COMPOSITION again ("has a"): a device HAS an IpHandler (its Ip property), and the IpHandler HAS the device's
+// ArpHandler - because before a letter can go into an envelope, the next device's MAC address must be known.
+//
+// WHAT IT DOES:
+//   - Send: packs content into a letter (source / destination IP, TTL), picks the port and the next device (the
+//     destination itself, or the default gateway), and puts the letter into an envelope to that device's MAC address.
+//     MAC address not known yet? The letter WAITS (like on Windows - so even the first ping succeeds), an ARP question
+//     goes out, and SendWaiting sends the letter as soon as the answer arrives.
+//   - Receive: a letter reached the device. Not addressed to it -> it says so (the device decides what to do). For it:
+//     an echo request (a ping) -> it answers it; an echo reply -> it tells whoever waits for it (EchoReplyReceived).
+// THREADS: used only on the thread that owns the network (the UI thread).
+// "sealed" = no other class can be built on this one
+public sealed class IpHandler
+{
+    // The most letters that may wait for an ARP answer at the same time - a full queue forgets its oldest letter
+    public const int MaxWaitingPackets = 32;
+
+    // How long a letter may wait for an ARP answer (simulation time). Nobody answered by then -> it is thrown away
+    public static readonly TimeSpan WaitingLifetime = TimeSpan.FromSeconds(10);
+
+    // One letter that waits for the MAC address of the next device: out of which port, to which IP address, since when
+    private sealed record WaitingPacket(NetworkInterface Port, IPv4Address NextHop, Ipv4Packet Packet, TimeSpan QueuedAt);
+
+    // The waiting letters, oldest first
+    private readonly List<WaitingPacket> _waiting = [];
+
+    // Purpose:       Builds the IP code of one device.
+    // Precondition:  receives initialTtl - the TTL every letter of this device starts with (1 to 255): 128 on a PC (like
+    //                Windows), 255 on a router (like Cisco).
+    // Postcondition: returns nothing (a constructor). Throws ArgumentOutOfRangeException when the TTL is out of range.
+    public IpHandler(int initialTtl)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(initialTtl, 1);                       // 0 or less is not allowed
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(initialTtl, Ipv4Packet.MaxTtl);    // above 255 does not fit
+        InitialTtl = initialTtl;
+    }
+
+    // The device's ARP code and ARP table - the IP code HAS it (it needs it before every letter)
+    public ArpHandler Arp { get; } = new();
+
+    // The TTL this device's letters start with
+    public int InitialTtl { get; }
+
+    // How many letters wait for an ARP answer right now
+    public int WaitingCount => _waiting.Count;
+
+    // Raised when an echo reply (a ping answer) addressed to this device arrives - a PingSession listens to it
+    public event EventHandler<EchoReplyEventArgs>? EchoReplyReceived;
+
+    // Purpose:       Is an IP address one of this device's own addresses (on any of its ports)?
+    // Precondition:  receives ports - the device's ports; address - the address to check.
+    // Postcondition: returns true when one of the ports has exactly this address.
+    public static bool IsOwnAddress(IEnumerable<NetworkInterface> ports, IPv4Address address)
+    {
+        ArgumentNullException.ThrowIfNull(ports);   // null is not allowed
+        return ports.Any(p => p.IPv4Configuration?.Address == address);
+    }
+
+    // Purpose:       Sends content to an IP address: packs it into a letter and the letter into an envelope.
+    // Precondition:  receives ports - the device's ports; destination - the final destination; payload - the content;
+    //                now - the simulation time; sender - what puts frames on the cables (the engine, or the context of
+    //                a frame being handled); source - the letter's source address, or null for the address of the port
+    //                it goes out of (an answer passes the address that was asked about).
+    // Postcondition: returns Sent (the envelope is on its way) or WaitingForArp (the letter waits; an ARP question went
+    //                out, unless one is already on its way for the same next device). Throws DomainException, with a
+    //                clear reason, when it can't be sent at all (see ArpHandler.ResolveNextHop).
+    public IpSendResult Send(IEnumerable<NetworkInterface> ports, IPv4Address destination, IpPayload payload, TimeSpan now,
+        IFrameSender sender, IPv4Address? source = null)
+    {
+        ArgumentNullException.ThrowIfNull(payload);   // null is not allowed
+        ArgumentNullException.ThrowIfNull(sender);
+
+        // Where it goes first: out of which port, to the destination itself or to the default gateway (throws when it can't)
+        var hop = Arp.ResolveNextHop(ports, destination);
+
+        // The letter. "??" = the given source, or else the address of the port it goes out of
+        var packet = new Ipv4Packet(source ?? hop.Port.IPv4Configuration!.Address, destination, InitialTtl, payload);
+
+        // Letters that waited too long are forgotten first - so a new question goes out if the old one was not answered
+        RemoveExpiredWaiting(now);
+
+        // The next device's MAC address known? Then into the envelope, and out
+        var known = Arp.Cache.Lookup(hop.Address, now);
+        if (known is not null)
+        {
+            sender.Send(hop.Port, new EthernetFrame(hop.Port.MacAddress!.Value, known.MacAddress, packet));
+            return IpSendResult.Sent;
+        }
+
+        // Not known. Is a question about this next device already on its way? (Then one more is not needed)
+        var alreadyAsking = _waiting.Any(w => w.NextHop == hop.Address && w.Port == hop.Port);
+
+        // The letter waits. A full queue forgets its oldest letter first
+        if (_waiting.Count >= MaxWaitingPackets)
+            _waiting.RemoveAt(0);
+
+        _waiting.Add(new WaitingPacket(hop.Port, hop.Address, packet, now));
+
+        // Ask: "who has this address?" - to everyone
+        if (!alreadyAsking)
+            sender.Send(hop.Port, Arp.BuildRequest(hop.Port, hop.Address));
+
+        return IpSendResult.WaitingForArp;
+    }
+
+    // Purpose:       Sends every waiting letter whose next device's MAC address is known now (called right after an ARP
+    //                message was handled - it may have brought the answer).
+    // Precondition:  receives now - the simulation time; sender - what puts frames on the cables.
+    // Postcondition: returns how many letters were sent. Letters that waited too long were thrown away first.
+    public int SendWaiting(TimeSpan now, IFrameSender sender)
+    {
+        ArgumentNullException.ThrowIfNull(sender);   // null is not allowed
+
+        RemoveExpiredWaiting(now);
+
+        var sent = 0;
+
+        // A copy of the list ("ToList") - the list itself changes inside the loop
+        foreach (var waiting in _waiting.ToList())
+        {
+            var known = Arp.Cache.Lookup(waiting.NextHop, now);
+            if (known is null)
+                continue;   // still not known - it goes on waiting
+
+            _waiting.Remove(waiting);
+            sender.Send(waiting.Port, new EthernetFrame(waiting.Port.MacAddress!.Value, known.MacAddress, waiting.Packet));
+            sent++;
+        }
+
+        return sent;
+    }
+
+    // Purpose:       Handles a letter (IP packet) that reached the device (its ReceiveFrame calls it).
+    // Precondition:  receives inPort - the port it came in on; frame - the envelope; packet - the letter inside it;
+    //                context - what the device may do (accept, drop, send).
+    // Postcondition: returns false when the letter is NOT addressed to one of this device's addresses - nothing was done,
+    //                the device decides (a PC drops it; a router will route it in step 21). Otherwise returns true: the
+    //                frame was accepted, and an echo request was answered (to the letter's source) or an echo reply was
+    //                reported through EchoReplyReceived.
+    public bool Receive(NetworkInterface inPort, EthernetFrame frame, Ipv4Packet packet, IFrameContext context)
+    {
+        ArgumentNullException.ThrowIfNull(inPort);   // null is not allowed
+        ArgumentNullException.ThrowIfNull(frame);
+        ArgumentNullException.ThrowIfNull(packet);
+        ArgumentNullException.ThrowIfNull(context);
+
+        // Is the letter for one of this device's addresses? (A router has one per port - any of them counts)
+        var ports = inPort.Device.Interfaces;
+        if (!IsOwnAddress(ports, packet.Destination))
+            return false;
+
+        // For us - take it
+        context.Accept(inPort, frame);
+
+        // Only ICMP echo messages exist so far. "is IcmpEchoMessage echo" = the content IS one - keep it as one in "echo"
+        if (packet.Payload is not IcmpEchoMessage echo)
+            return true;
+
+        if (echo.IsRequest)
+        {
+            // A ping - answer it: back to the letter's source, FROM the address that was asked about, with the same two
+            // numbers. The asker's MAC address is usually known already (its ARP question taught it to us); if not, the
+            // answer waits for ARP like any letter. "try" = a device that can't answer (e.g. no gateway back) stays quiet
+            try
+            {
+                Send(ports, packet.Source, IcmpEchoMessage.CreateReplyTo(echo), context.Now, context, source: packet.Destination);
+            }
+            catch (DomainException)
+            {
+                // No way back - like a real device, it simply does not answer (the asker sees "Request timed out")
+            }
+        }
+        else
+        {
+            // An answer to OUR ping - tell whoever waits for it ("?." = only when someone listens)
+            EchoReplyReceived?.Invoke(this, new EchoReplyEventArgs(packet.Source, packet.Ttl, echo, context.Now));
+        }
+
+        return true;
+    }
+
+    // Purpose:       Forgets every waiting letter (e.g. when the ARP table is cleared - nothing should go out later by
+    //                surprise).
+    // Precondition:  receives nothing.
+    // Postcondition: returns nothing - no letter waits.
+    public void ClearWaiting() => _waiting.Clear();
+
+    // Purpose:       Throws away the letters that waited longer than WaitingLifetime (nobody answered the ARP question).
+    // Precondition:  receives now - the simulation time.
+    // Postcondition: returns nothing - only letters younger than WaitingLifetime still wait.
+    private void RemoveExpiredWaiting(TimeSpan now) =>
+        _waiting.RemoveAll(w => now - w.QueuedAt >= WaitingLifetime);
+}

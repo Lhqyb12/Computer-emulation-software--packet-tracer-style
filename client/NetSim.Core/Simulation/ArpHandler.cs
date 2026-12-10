@@ -12,6 +12,8 @@ namespace NetSim.Core.Simulation;   // the namespace = the "address" of the clas
 //     builds the question "who has this IP? tell me", to be sent to everyone (broadcast).
 //   - Receive: an ARP message reached the device. A question about one of ITS addresses -> it remembers the asker and
 //     answers it directly (only to it). An answer -> it remembers it. Anything about another address -> it ignores it.
+//   - ResolveNextHop (step 20): where something for an IP address goes first - out of which port, to the destination
+//     itself or to the default gateway. Start uses it, and so does the IP code (IpHandler) when it sends a ping.
 // THREADS: used only on the thread that owns the network (the UI thread).
 // "sealed" = no other class can be built on this one
 public sealed class ArpHandler
@@ -24,10 +26,29 @@ public sealed class ArpHandler
     // Precondition:  receives ports - the device's ports; targetIp - the IP address whose MAC address is wanted;
     //                now - the simulation time.
     // Postcondition: returns the plan: the known line (nothing to send), or the question to send out of the plan's port.
-    //                Throws DomainException, with a clear reason, when it can't be done: targetIp is the device's own
-    //                address; the device has no working port with an IP address; or the target is in another network
-    //                and there is no default gateway.
+    //                Throws DomainException, with a clear reason, when it can't be done (see ResolveNextHop).
     public ArpRequestPlan Start(IEnumerable<NetworkInterface> ports, IPv4Address targetIp, TimeSpan now)
+    {
+        // Step 20: which port, and about which address - the target itself, or the default gateway (throws when it can't)
+        var hop = ResolveNextHop(ports, targetIp);
+
+        // Already in the ARP table? Then nothing has to be sent
+        var known = Cache.Lookup(hop.Address, now);
+        if (known is not null)
+            return new ArpRequestPlan(hop.Port, hop.Address, hop.ViaGateway, known, Request: null);
+
+        // Not known - the question, to everyone
+        return new ArpRequestPlan(hop.Port, hop.Address, hop.ViaGateway, Known: null, BuildRequest(hop.Port, hop.Address));
+    }
+
+    // Purpose:       Step 20 - decides where something addressed to an IP address goes first: out of which port, and to
+    //                which IP address (the destination itself in the same network, or the default gateway). Used by
+    //                Start (ARP) and by the IP code (ping).
+    // Precondition:  receives ports - the device's ports; destination - the final destination's IP address.
+    // Postcondition: returns the next hop. Throws DomainException, with a clear reason, when it can't be done:
+    //                destination is the device's own address; the device has no working port with an IP address; or
+    //                the destination is in another network and there is no default gateway.
+    public NextHop ResolveNextHop(IEnumerable<NetworkInterface> ports, IPv4Address destination)
     {
         ArgumentNullException.ThrowIfNull(ports);   // null is not allowed
 
@@ -40,38 +61,35 @@ public sealed class ArpHandler
         if (ipPorts.Count == 0)
             throw new DomainException("This device has no connected port with an IP address. Give a port an IP address and plug in a cable.");
 
-        // Asking about our own address makes no sense
-        if (ipPorts.Any(p => p.IPv4Configuration!.Address == targetIp))
-            throw new DomainException($"{targetIp} is this device's own address.");
+        // Sending to our own address over the network makes no sense
+        if (ipPorts.Any(p => p.IPv4Configuration!.Address == destination))
+            throw new DomainException($"{destination} is this device's own address.");
 
-        // 1. Is the target in the network of one of our ports? Then we ask about the target itself, from that port
-        var port = ipPorts.FirstOrDefault(p => IsInNetwork(p.IPv4Configuration!, targetIp));
-        var askedIp = targetIp;
-        var viaGateway = false;
+        // 1. Is the destination in the network of one of our ports? Then it goes straight to it, from that port
+        var port = ipPorts.FirstOrDefault(p => IsInNetwork(p.IPv4Configuration!, destination));
+        if (port is not null)
+            return new NextHop(port, destination, ViaGateway: false);
 
-        // 2. No - it is in ANOTHER network. Then the next step is the router: we ask about our default gateway
+        // 2. No - it is in ANOTHER network. Then the next step is the router: our default gateway
+        port = ipPorts.FirstOrDefault(p => p.IPv4DefaultGateway is not null);
+
         if (port is null)
-        {
-            port = ipPorts.FirstOrDefault(p => p.IPv4DefaultGateway is not null);
+            throw new DomainException($"{destination} is in another network, and no default gateway is set - this device does not know where to send it.");
 
-            if (port is null)
-                throw new DomainException($"{targetIp} is in another network, and no default gateway is set - this device does not know where to send it.");
+        // ".Value" = the address inside the "IPv4Address?"
+        return new NextHop(port, port.IPv4DefaultGateway!.Value, ViaGateway: true);
+    }
 
-            askedIp = port.IPv4DefaultGateway!.Value;   // ".Value" = the address inside the "IPv4Address?"
-            viaGateway = true;
-        }
+    // Purpose:       Step 20 - builds an ARP question "who has askedIp? tell me", from a port's addresses, to everyone.
+    // Precondition:  receives port - the asking port (it has a MAC and an IP address); askedIp - the address asked about.
+    // Postcondition: returns the frame (to everyone - broadcast: the MAC address is not known yet).
+    public EthernetFrame BuildRequest(NetworkInterface port, IPv4Address askedIp)
+    {
+        ArgumentNullException.ThrowIfNull(port);   // null is not allowed
 
-        // 3. Already in the ARP table? Then nothing has to be sent
-        var known = Cache.Lookup(askedIp, now);
-        if (known is not null)
-            return new ArpRequestPlan(port, askedIp, viaGateway, known, Request: null);
-
-        // 4. Not known - the question, from this port's addresses, to everyone (broadcast: we don't know the MAC yet)
-        var myMac = port.MacAddress!.Value;
-        var myIp = port.IPv4Configuration!.Address;
-        var request = new EthernetFrame(myMac, MacAddress.Broadcast, ArpPacket.CreateRequest(myMac, myIp, askedIp));
-
-        return new ArpRequestPlan(port, askedIp, viaGateway, Known: null, request);
+        var myMac = port.MacAddress!.Value;            // ".Value" = the MAC inside the "MacAddress?"
+        var myIp = port.IPv4Configuration!.Address;    // "!" = the port has an IP address (the caller chose such a port)
+        return new EthernetFrame(myMac, MacAddress.Broadcast, ArpPacket.CreateRequest(myMac, myIp, askedIp));
     }
 
     // Purpose:       Handles an ARP message that reached this device (its ReceiveFrame calls it).

@@ -1,7 +1,7 @@
 using System;                      // EventHandler
 using NetSim.Application.Common;   // OperationResult - a "success / failure + why" answer
 using System.Collections.Generic;  // IReadOnlyList (step 18)
-using NetSim.Core.Devices;         // NetworkDevice, Switch, IArpDevice (step 19)
+using NetSim.Core.Devices;         // NetworkDevice, Switch, IArpDevice (step 19), IIpDevice (step 20)
 using NetSim.Core.Networking;      // IPv4Address (step 19)
 using NetSim.Core.Simulation;      // MacTableEntry (step 18), ArpCacheEntry (step 19)
 
@@ -76,4 +76,24 @@ public interface ISimulationService
     // Precondition:  receives device - a device that speaks IP (not null).
     // Postcondition: returns nothing - the table is empty; the device asks again next time.
     void ClearArpTable(IArpDevice device);
+
+    // ----- Ping (step 20) -----
+
+    // Purpose:       A device pings an IP address - 4 attempts, like Windows (the "Ping" button).
+    // Precondition:  receives device - a device of the open network that speaks IP (PC, laptop, server, router);
+    //                target - the address to ping.
+    // Postcondition: returns Success when the ping started (its lines appear with the next ticks - see GetPingLines).
+    //                Failure with the reason when it can't start: not in the open network, not an IP device, a ping of
+    //                this device is still running, no connected port with an IP address, another network and no gateway.
+    OperationResult StartPing(NetworkDevice device, IPv4Address target);
+
+    // Purpose:       Gives what the last ping of a device has written so far ("Pinging...", "Reply from...", the summary).
+    // Precondition:  receives device (not null).
+    // Postcondition: returns the lines - empty when the device has not pinged yet (since the project was opened).
+    IReadOnlyList<string> GetPingLines(NetworkDevice device);
+
+    // Purpose:       Is a ping of this device still running?
+    // Precondition:  receives device (not null).
+    // Postcondition: returns true while its last ping has not written its summary yet.
+    bool IsPinging(NetworkDevice device);
 }

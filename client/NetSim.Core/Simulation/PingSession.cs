@@ -1,0 +1,248 @@
+using System.Globalization;            // CultureInfo - numbers written the same way on every computer
+using NetSim.Core.Common.Exceptions;   // DomainException
+using NetSim.Core.Devices;             // NetworkDevice
+using NetSim.Core.Networking;          // IPv4Address
+
+namespace NetSim.Core.Simulation;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
+
+// Step 20: one ping - a device asks another one "are you there?" a few times (4, like Windows), and writes what happened,
+// line by line, like the Windows "ping" command:
+//     Pinging 192.168.1.20:
+//     Reply from 192.168.1.20: seq=1 time=1600ms TTL=128
+//     Request timed out.
+//     Packets: Sent = 4, Received = 3, Lost = 1 (25% loss)
+// HOW IT MOVES ON: an attempt is sent only after the previous one was answered or timed out (at the next clock tick).
+// The clock drives it (OnTick, every tick) - so a timeout is noticed even when nothing moves in the network; and the
+// device's IP code tells it about answers (IpHandler.EchoReplyReceived).
+// TIME: simulation time - it stands still while the simulation is paused, so a paused ping simply waits.
+// The ping command of the command window (step 36) will use this same class.
+// THREADS: used only on the thread that owns the network (the UI thread).
+// "sealed" = no other class can be built on this one
+public sealed class PingSession
+{
+    // How many attempts by default - 4, like Windows
+    public const int DefaultCount = 4;
+
+    // How long an attempt waits for its answer by default (simulation time). Windows waits 4 seconds, but here a frame
+    // takes 0.4 s to cross ONE cable (slow, so it can be followed on screen) - 10 seconds leave room for a few switches
+    // and an ARP question first
+    public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(10);
+
+    private readonly IpHandler _ip;              // the device's IP code - sends the questions, reports the answers
+    private readonly ushort _identifier;         // which ping this is - the answers carry the same number
+    private readonly int _count;                 // how many attempts
+    private readonly TimeSpan _timeout;          // how long one attempt waits
+    private readonly List<string> _lines = [];   // what was written so far
+    private readonly List<TimeSpan> _roundTrips = [];   // the round-trip time of every answer - for the summary
+
+    private IFrameSender? _sender;      // what puts frames on the cables (the engine) - set by Start
+    private ushort _waitingSequence;    // the attempt that waits for its answer right now
+    private TimeSpan? _waitingSince;    // when it was sent, or null when no attempt is waiting
+    private bool _nextIsDue;            // true = the next attempt goes out at the next tick
+
+    // Purpose:       Builds a ping (nothing is sent yet - see Start).
+    // Precondition:  receives device - the device that pings; ip - its IP code; target - the address to ping;
+    //                identifier - a number that tells this ping apart from others; count - how many attempts (1 to 100);
+    //                timeout - how long an attempt waits (above 0), or null for DefaultTimeout.
+    // Postcondition: returns nothing (a constructor). Throws ArgumentOutOfRangeException for a bad count or timeout.
+    public PingSession(NetworkDevice device, IpHandler ip, IPv4Address target, ushort identifier, int count = DefaultCount, TimeSpan? timeout = null)
+    {
+        ArgumentNullException.ThrowIfNull(device);   // null is not allowed
+        ArgumentNullException.ThrowIfNull(ip);
+        ArgumentOutOfRangeException.ThrowIfLessThan(count, 1);         // at least one attempt
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, 100);    // a sane upper limit
+
+        Device = device;
+        Target = target;
+        _ip = ip;
+        _identifier = identifier;
+        _count = count;
+        _timeout = timeout ?? DefaultTimeout;   // "??" = the default when none was given
+
+        if (_timeout <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(timeout), "The ping timeout must be above 0.");
+    }
+
+    // The device that pings
+    public NetworkDevice Device { get; }
+
+    // The address it pings
+    public IPv4Address Target { get; }
+
+    // What was written so far, line by line (a copy can't be changed from outside: IReadOnlyList)
+    public IReadOnlyList<string> Lines => _lines;
+
+    // How many attempts went out, and how many were answered
+    public int Sent { get; private set; }
+    public int Received { get; private set; }
+
+    // true once the summary is written - nothing more happens
+    public bool IsFinished { get; private set; }
+
+    // Purpose:       Starts the ping: writes the first line and sends the first attempt.
+    // Precondition:  receives sender - what puts frames on the cables (the engine); now - the simulation time.
+    //                Called once.
+    // Postcondition: returns nothing. Pinging the device's own address answers all attempts at once (nothing goes on a
+    //                cable - like Windows). Throws DomainException, with a clear reason, when the target can't be reached
+    //                at all (no connected port with an IP address, another network and no gateway); InvalidOperationException
+    //                when called twice.
+    public void Start(IFrameSender sender, TimeSpan now)
+    {
+        ArgumentNullException.ThrowIfNull(sender);   // null is not allowed
+        if (_sender is not null || IsFinished)
+            throw new InvalidOperationException("This ping has already started.");
+
+        // Its own address - answered at once, inside the device ("time<1ms")
+        if (IpHandler.IsOwnAddress(Device.Interfaces, Target))
+        {
+            _lines.Add($"Pinging {Target}:");
+            for (var sequence = 1; sequence <= _count; sequence++)
+            {
+                Sent++;
+                Received++;
+                _roundTrips.Add(TimeSpan.Zero);
+                _lines.Add($"Reply from {Target}: seq={sequence} {FormatReplyTime(TimeSpan.Zero)} TTL={_ip.InitialTtl}");
+            }
+
+            Finish();
+            return;
+        }
+
+        // Can it reach the target at all? (throws with the reason - then nothing was written and nothing was sent)
+        _ip.Arp.ResolveNextHop(Device.Interfaces, Target);
+
+        _sender = sender;
+        _lines.Add($"Pinging {Target}:");
+        _ip.EchoReplyReceived += OnEchoReply;   // listen for the answers
+        SendNext(now);
+    }
+
+    // Purpose:       One tick of the clock: notices a timeout, or sends the next attempt when it is due.
+    // Precondition:  receives now - the simulation time of the tick. On the thread that owns the network.
+    // Postcondition: returns nothing. A waiting attempt older than the timeout was written as "Request timed out.";
+    //                a due attempt was sent; after the last one, the summary was written.
+    public void OnTick(TimeSpan now)
+    {
+        if (IsFinished || _sender is null)
+            return;   // not started, or already done
+
+        // "is { } sentAt" = an attempt is waiting - keep its send time in "sentAt"
+        if (_waitingSince is { } sentAt)
+        {
+            if (now - sentAt >= _timeout)
+            {
+                _lines.Add("Request timed out.");
+                _waitingSince = null;
+                AfterAttempt();
+            }
+
+            return;   // still waiting (or just timed out - the next one goes out at the next tick)
+        }
+
+        if (_nextIsDue)
+            SendNext(now);
+    }
+
+    // Purpose:       Stops the ping before it is done (e.g. another project was opened).
+    // Precondition:  receives nothing.
+    // Postcondition: returns nothing - "Ping stopped." and the summary were written; nothing more happens.
+    public void Cancel()
+    {
+        if (IsFinished)
+            return;
+
+        _lines.Add("Ping stopped.");
+        Finish();
+    }
+
+    // Purpose:       Sends the next attempt (an echo request with the next sequence number).
+    // Precondition:  receives now - the simulation time. Start was called.
+    // Postcondition: returns nothing. The attempt is on its way (or waits for ARP) and waits for its answer; or, when it
+    //                could not be sent at all (e.g. the cable was unplugged meanwhile), the reason was written and it
+    //                counts as lost.
+    private void SendNext(TimeSpan now)
+    {
+        _nextIsDue = false;
+        Sent++;
+        var sequence = (ushort)Sent;   // 1, 2, 3, 4. "(ushort)" = the message keeps it in 2 bytes
+
+        try
+        {
+            _ip.Send(Device.Interfaces, Target, IcmpEchoMessage.CreateRequest(_identifier, sequence), now, _sender!);
+            _waitingSequence = sequence;
+            _waitingSince = now;
+        }
+        catch (DomainException ex)
+        {
+            // Could not even leave the device - written, and counted as lost
+            _lines.Add($"Could not send: {ex.Message}");
+            AfterAttempt();
+        }
+    }
+
+    // Purpose:       An echo reply reached the device - is it the answer this ping is waiting for?
+    // Precondition:  receives sender (the IP code, not used); e - the answer's details. On the thread that owns the network.
+    // Postcondition: returns nothing. The waited-for answer was written ("Reply from ...") with its round-trip time and
+    //                TTL; any other answer (another ping's, or one that came too late) was ignored.
+    private void OnEchoReply(object? sender, EchoReplyEventArgs e)
+    {
+        // Ours? Same ping, the attempt that waits now, from the address we pinged
+        if (IsFinished || _waitingSince is not { } sentAt ||
+            e.Message.Identifier != _identifier || e.Message.SequenceNumber != _waitingSequence || e.Source != Target)
+            return;
+
+        var roundTrip = e.ReceivedAt - sentAt;
+        _roundTrips.Add(roundTrip);
+        Received++;
+        _lines.Add($"Reply from {e.Source}: seq={_waitingSequence} {FormatReplyTime(roundTrip)} TTL={e.Ttl}");
+
+        _waitingSince = null;
+        AfterAttempt();
+    }
+
+    // Purpose:       After an attempt ended (answered, timed out, or could not be sent): the next one, or the end.
+    // Precondition:  receives nothing.
+    // Postcondition: returns nothing - the next attempt is due at the next tick, or the summary was written.
+    private void AfterAttempt()
+    {
+        if (Sent >= _count)
+            Finish();
+        else
+            _nextIsDue = true;
+    }
+
+    // Purpose:       Ends the ping: stops listening and writes the summary.
+    // Precondition:  receives nothing.
+    // Postcondition: returns nothing - IsFinished is true; the summary lines were written.
+    private void Finish()
+    {
+        IsFinished = true;
+        _waitingSince = null;
+        _nextIsDue = false;
+        _ip.EchoReplyReceived -= OnEchoReply;   // no more answers are needed
+
+        var lost = Sent - Received;
+        var lossPercent = Sent == 0 ? 0 : lost * 100 / Sent;   // whole percent, like Windows
+        _lines.Add($"Packets: Sent = {Sent}, Received = {Received}, Lost = {lost} ({lossPercent}% loss)");
+
+        // The round-trip times - only when at least one answer came
+        if (_roundTrips.Count > 0)
+        {
+            var average = TimeSpan.FromTicks((long)_roundTrips.Average(t => t.Ticks));
+            _lines.Add($"Round trip times: Minimum = {FormatTime(_roundTrips.Min())}, Maximum = {FormatTime(_roundTrips.Max())}, Average = {FormatTime(average)}");
+        }
+    }
+
+    // Purpose:       Writes a round-trip time in whole milliseconds, e.g. "1600ms" (for the summary).
+    // Precondition:  receives time.
+    // Postcondition: returns the text.
+    private static string FormatTime(TimeSpan time) =>
+        ((long)time.TotalMilliseconds).ToString(CultureInfo.InvariantCulture) + "ms";
+
+    // Purpose:       Writes the time part of a "Reply from" line like Windows: "time=1600ms", or "time<1ms" for less than
+    //                a millisecond.
+    // Precondition:  receives time - the round trip.
+    // Postcondition: returns the text.
+    private static string FormatReplyTime(TimeSpan time) =>
+        time < TimeSpan.FromMilliseconds(1) ? "time<1ms" : "time=" + FormatTime(time);
+}

@@ -137,8 +137,35 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
     // The ARP table's lines (ArpTableRow - text only). Filled again by RefreshArpTable
     public ObservableCollection<ArpTableRow> ArpTableRows { get; } = [];
 
-    // Reads the shown device's tables again every half second (the switch's MAC table - step 18; the ARP table - step 19)
-    // - so new lines appear, ages go up, and old lines disappear by themselves. It runs only while one of them is shown.
+    // ----- PING (step 20) - shown for a device that sends IP packets (PC, laptop, server, router) -----
+
+    // Can the shown device ping (IIpDevice)? true = the PING section is visible
+    [ObservableProperty]
+    private bool _hasPing;
+
+    // The "IP address" box of "Ping". Plain text - checked only when the button is pressed
+    [ObservableProperty]
+    private string _pingTargetInput = string.Empty;
+
+    // Why "Ping" was refused (e.g. "...is in another network, and no default gateway is set"), or null
+    [ObservableProperty]
+    private string? _pingError;
+
+    // What the device's last ping wrote so far - its lines, one under the other (empty = it has not pinged yet)
+    [ObservableProperty]
+    private string _pingOutput = string.Empty;
+
+    // Is there anything to show in the results box? false = the box is hidden
+    [ObservableProperty]
+    private bool _hasPingOutput;
+
+    // Is a ping of the shown device still running? true = the Ping button is off until it ends
+    [ObservableProperty]
+    private bool _isPinging;
+
+    // Reads the shown device's live sections again every half second (the switch's MAC table - step 18; the ARP table -
+    // step 19; the ping's lines - step 20) - so new lines appear, ages go up, and old lines disappear by themselves.
+    // It runs only while one of them is shown.
     // A DispatcherTimer runs its Tick on the UI thread - the thread the tables belong to
     private readonly DispatcherTimer _tablesTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
 
@@ -408,10 +435,10 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         _tablesTimer.Tick -= OnTablesTimerTick;
     }
 
-    // ----- The tables of the shown device (steps 18-19) -----
+    // ----- The live sections of the shown device (steps 18-20) -----
 
-    // Purpose:       Shows or hides the MAC ADDRESS TABLE section (switch) and the ARP section (IP devices) for the shown
-    //                device, and runs the timer only while one of them is shown.
+    // Purpose:       Shows or hides the MAC ADDRESS TABLE section (switch), and the PING and ARP sections (IP devices) for
+    //                the shown device, and runs the timer only while one of them is shown.
     // Precondition:  receives nothing (uses the shown device).
     // Postcondition: returns nothing. Each section is visible and filled, or hidden and empty; the timer runs only when
     //                a section is visible.
@@ -419,21 +446,24 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
     {
         ShowMacTableSection();   // step 18
         ShowArpSection();        // step 19
+        ShowPingSection();       // step 20
 
         // "||" = OR: a section is shown -> refresh it every half second; none -> no need for the timer
-        if (IsSwitch || HasArp)
+        if (IsSwitch || HasArp || HasPing)
             _tablesTimer.Start();
         else
             _tablesTimer.Stop();
     }
 
-    // Purpose:       The timer's tick - every half second while a table is shown.
+    // Purpose:       The timer's tick - every half second while a live section is shown.
     // Precondition:  receives sender, e - the event's values (not used). On the UI thread.
-    // Postcondition: returns nothing - the table on the screen is up to date (each Refresh does nothing for the wrong device).
+    // Postcondition: returns nothing - the sections on the screen are up to date (each Refresh does nothing for the wrong
+    //                device).
     private void OnTablesTimerTick(object? sender, EventArgs e)
     {
         RefreshMacTable();
         RefreshArpTable();
+        RefreshPing();   // step 20: new lines of a running ping
     }
 
     // ----- The MAC address table (step 18) -----
@@ -634,6 +664,77 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
 
         _simulation.ClearArpTable(arpDevice);
         RefreshArpTable();   // show it empty at once, without waiting for the timer
+    }
+
+    // ----- PING (step 20) -----
+
+    // Purpose:       Shows or hides the PING section for the shown device.
+    // Precondition:  receives nothing (uses the shown device).
+    // Postcondition: returns nothing. For a device that sends IP packets: the section is visible and shows the device's
+    //                last ping (it is kept while the panel shows other devices). Otherwise (a switch, or the panel
+    //                closed): hidden, and empty. The IP box and the error start empty.
+    private void ShowPingSection()
+    {
+        PingError = null;                  // no old error from another device
+        PingTargetInput = string.Empty;    // nor its typed address
+
+        // "is IIpDevice" = the shown device sends IP packets (a PC, laptop, server or router) - it can ping
+        HasPing = _device is IIpDevice;
+
+        if (HasPing)
+        {
+            RefreshPing();
+        }
+        else
+        {
+            PingOutput = string.Empty;
+            HasPingOutput = false;
+            IsPinging = false;
+        }
+    }
+
+    // Purpose:       Reads the shown device's last ping again, and shows it.
+    // Precondition:  receives nothing (uses the shown device). On the UI thread.
+    // Postcondition: returns nothing - PingOutput holds its lines, one under the other; HasPingOutput says if there are
+    //                any; IsPinging says if it still runs.
+    private void RefreshPing()
+    {
+        // Not a device that can ping - nothing to read
+        if (_device is not IIpDevice)
+            return;
+
+        // The lines, one under the other. "Environment.NewLine" = the end-of-line of this operating system.
+        // Setting the same text again changes nothing on the screen (an [ObservableProperty] only reports a real change)
+        PingOutput = string.Join(Environment.NewLine, _simulation.GetPingLines(_device));
+        HasPingOutput = PingOutput.Length > 0;
+        IsPinging = _simulation.IsPinging(_device);
+    }
+
+    // Purpose:       The "Ping" button - the shown device pings the typed IP address (4 attempts).
+    // Precondition:  receives nothing (uses PingTargetInput). A device that sends IP packets should be shown.
+    // Postcondition: returns nothing. The ping started - its lines appear in the results box as it goes on (the timer
+    //                reads them); or PingError says why not.
+    // [RelayCommand] = CommunityToolkit makes "StartPingCommand", which the button calls
+    [RelayCommand]
+    private void StartPing()
+    {
+        // No device shown - nothing to do
+        if (_device is null)
+            return;
+
+        // Is the typed text an IP address? "out var target" = the address, when it is one
+        if (!IPv4Address.TryParse(PingTargetInput, out var target))
+        {
+            PingError = "Type an IP address as four numbers from 0 to 255 with dots, e.g. 192.168.1.20.";
+            return;
+        }
+
+        // The service checks everything and starts the ping
+        var result = _simulation.StartPing(_device, target);
+
+        // "? :" = success -> no error; failure -> the reason
+        PingError = result.IsSuccess ? null : result.ErrorMessage;
+        RefreshPing();   // show "Pinging ..." at once, without waiting for the timer
     }
 
     // Purpose:       Builds the port lines of the shown device again, keeping the port picked in IP SETTINGS.

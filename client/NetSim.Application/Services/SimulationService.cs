@@ -6,7 +6,7 @@ using NetSim.Application.State;    // IApplicationState - the open network
 using NetSim.Core.Common.Exceptions; // DomainException - the ARP code's "can't do it, and why" (step 19)
 using NetSim.Core.Devices;         // NetworkDevice
 using NetSim.Core.Networking;      // MacAddress
-using NetSim.Core.Simulation;      // SimulationEngine, EthernetFrame, TestPayload, SimulationEventArgs, MacTableEntry
+using NetSim.Core.Simulation;      // SimulationEngine, EthernetFrame, TestPayload, SimulationEventArgs, MacTableEntry, PingSession
 
 namespace NetSim.Application.Services;   // the "address" of this file: the Services part of the Application layer
 
@@ -19,6 +19,12 @@ public sealed class SimulationService : ISimulationService, IDisposable
 {
     private readonly IApplicationState _applicationState;   // the open network
     private readonly SimulationEngine _engine;              // the engine (built in NetSim.App, with the UI thread's Dispatcher)
+
+    // Step 20: the last ping of each device - kept after it ends, so its lines stay on the screen. Not saved
+    private readonly Dictionary<NetworkDevice, PingSession> _pings = [];
+
+    // Step 20: the identifier of the next ping - every ping gets its own, so answers of an old ping are never mixed up
+    private ushort _nextPingIdentifier;
 
     // Purpose:       Builds the service and starts listening to the engine and to "another network was opened".
     // Precondition:  receives applicationState, engine - given by the DI container (not null).
@@ -34,6 +40,7 @@ public sealed class SimulationService : ISimulationService, IDisposable
         // "+=" = when the event is raised, run the named method. Named, so Dispose can remove them with "-="
         _engine.FrameAccepted += OnFrameAccepted;                          // a device took a frame
         _engine.FrameDropped += OnFrameDropped;                            // a frame was dropped
+        _engine.Ticked += OnTicked;                                        // step 20: every tick - the pings check their timeouts
         _applicationState.CurrentNetworkChanged += OnCurrentNetworkChanged; // another project was opened / closed
     }
 
@@ -186,6 +193,76 @@ public sealed class SimulationService : ISimulationService, IDisposable
     {
         ArgumentNullException.ThrowIfNull(device);
         device.Arp.Cache.Clear();
+
+        // Step 20: letters that waited for an ARP answer are forgotten too - nothing goes out later by surprise
+        if (device is IIpDevice ipDevice)
+            ipDevice.Ip.ClearWaiting();
+    }
+
+    // ----- Ping (step 20) -----
+
+    // Purpose:       A device pings an IP address (see ISimulationService).
+    // Precondition:  receives device - a device of the open network (not null); target. On the UI thread.
+    // Postcondition: returns Success (the ping started) or Failure with the reason.
+    public OperationResult StartPing(NetworkDevice device, IPv4Address target)
+    {
+        ArgumentNullException.ThrowIfNull(device);   // null is not allowed
+
+        // The device must be in the open network (a device from a closed project can't send anything)
+        if (_applicationState.CurrentNetwork is not { } network || !network.ContainsDevice(device))
+        {
+            return OperationResult.Failure(OperationErrorType.InvalidState, "This device is not in the open network.");
+        }
+
+        // Only a device that speaks IP can ping. "is not IIpDevice ipDevice" = it is not - otherwise keep it as one
+        if (device is not IIpDevice ipDevice)
+        {
+            return OperationResult.Failure(OperationErrorType.InvalidState, $"{device.Name} does not use IP addresses, so it can't ping.");
+        }
+
+        // One ping at a time per device. "is { IsFinished: false }" = there is a ping, and it has not ended
+        if (_pings.TryGetValue(device, out var running) && running is { IsFinished: false })
+        {
+            return OperationResult.Failure(OperationErrorType.InvalidState, $"{device.Name} is still pinging {running.Target} - wait for it to end.");
+        }
+
+        // A new ping, with its own identifier ("unchecked" = after 65,535 it starts again from 0 instead of failing)
+        var session = new PingSession(device, ipDevice.Ip, target, unchecked(++_nextPingIdentifier));
+
+        // It starts through the engine. It throws DomainException with a clear reason when it can't - turn that into a
+        // failure answer (the old ping's lines stay on the screen then)
+        try
+        {
+            session.Start(_engine, _engine.SimulationTime);
+        }
+        catch (DomainException ex)
+        {
+            return OperationResult.Failure(OperationErrorType.ValidationError, ex.Message);
+        }
+
+        _pings[device] = session;   // it replaces the device's previous ping
+        ActivityReported?.Invoke(this, $"{device.Name} pings {target}");
+        return OperationResult.Success();
+    }
+
+    // Purpose:       Gives the lines of a device's last ping (see ISimulationService).
+    // Precondition:  receives device (not null). On the UI thread.
+    // Postcondition: returns the lines, or an empty list.
+    public IReadOnlyList<string> GetPingLines(NetworkDevice device)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+
+        // "? :" = the device's ping's lines, or an empty list ("[]") when it has none
+        return _pings.TryGetValue(device, out var session) ? session.Lines.ToList() : [];
+    }
+
+    // Purpose:       Is a ping of this device still running (see ISimulationService)?
+    // Precondition:  receives device (not null).
+    // Postcondition: returns true while its last ping has not ended.
+    public bool IsPinging(NetworkDevice device)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        return _pings.TryGetValue(device, out var session) && !session.IsFinished;
     }
 
     // Purpose:       Stops listening (called by the DI scope on sign-out).
@@ -195,6 +272,8 @@ public sealed class SimulationService : ISimulationService, IDisposable
     {
         _engine.FrameAccepted -= OnFrameAccepted;
         _engine.FrameDropped -= OnFrameDropped;
+        _engine.Ticked -= OnTicked;   // step 20
+        CancelAllPings();             // step 20: no ping goes on listening after sign-out
         _applicationState.CurrentNetworkChanged -= OnCurrentNetworkChanged;
     }
 
@@ -210,8 +289,47 @@ public sealed class SimulationService : ISimulationService, IDisposable
     private void OnFrameDropped(object? sender, SimulationEventArgs e) =>
         ActivityReported?.Invoke(this, $"{e.Device.Name} dropped a frame: {e.Reason}");
 
-    // Purpose:       Another project was opened (or the open one closed) - the frames on the cables belong to the old network.
+    // Purpose:       Another project was opened (or the open one closed) - the frames on the cables, and the pings, belong
+    //                to the old network.
     // Precondition:  receives sender, e - the event's values (not used).
-    // Postcondition: returns nothing - the cables are empty.
-    private void OnCurrentNetworkChanged(object? sender, EventArgs e) => _engine.Clear();
+    // Postcondition: returns nothing - the cables are empty; every ping was stopped and forgotten (step 20).
+    private void OnCurrentNetworkChanged(object? sender, EventArgs e)
+    {
+        _engine.Clear();
+        CancelAllPings();
+    }
+
+    // Purpose:       Step 20 - one tick of the clock: every running ping checks its timeout or sends its next attempt.
+    // Precondition:  receives sender (the engine, not used); now - the simulation time of the tick. On the UI thread.
+    // Postcondition: returns nothing. A ping of a device that was deleted from the network meanwhile was stopped and
+    //                forgotten.
+    private void OnTicked(object? sender, TimeSpan now)
+    {
+        var network = _applicationState.CurrentNetwork;
+
+        // A copy of the list ("ToList") - the dictionary may change inside the loop
+        foreach (var (device, session) in _pings.ToList())
+        {
+            // The device is gone - its ping can't go on
+            if (network is null || !network.ContainsDevice(device))
+            {
+                session.Cancel();
+                _pings.Remove(device);
+                continue;
+            }
+
+            session.OnTick(now);
+        }
+    }
+
+    // Purpose:       Step 20 - stops every ping and forgets them all.
+    // Precondition:  receives nothing.
+    // Postcondition: returns nothing - no ping listens to any device any more; the list is empty.
+    private void CancelAllPings()
+    {
+        foreach (var session in _pings.Values)
+            session.Cancel();
+
+        _pings.Clear();
+    }
 }

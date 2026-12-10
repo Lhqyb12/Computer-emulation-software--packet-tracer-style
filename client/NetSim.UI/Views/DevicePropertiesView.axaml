@@ -117,6 +117,42 @@
             </StackPanel>
           </Border>
 
+          <!-- ===== Section: PING (step 20) - "are you there?" to an IP address, 4 attempts, like the Windows ping =====
+               IsVisible = HasPing: shown only for a device that sends IP packets (PC, laptop, server, router) - not for a switch -->
+          <TextBlock Text="PING" Classes="Label" IsVisible="{Binding HasPing}" />
+          <Border Classes="GroupContainer" IsVisible="{Binding HasPing}">
+            <StackPanel Spacing="{DynamicResource Space.SM}">
+
+              <!-- The address to ping, and the button. Grid: the box takes the room that is left, the button its own width.
+                   "!IsPinging" = the button is off while a ping of this device still runs -->
+              <TextBlock Text="Ping the IP address" Classes="Label" />
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox Grid.Column="0" Text="{Binding PingTargetInput, Mode=TwoWay}" PlaceholderText="e.g. 192.168.1.20" MaxLength="15"
+                         Classes.Error="{Binding PingError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <Button Grid.Column="1" Content="Ping" Classes="Primary" Command="{Binding StartPingCommand}"
+                        IsEnabled="{Binding !IsPinging}"
+                        ToolTip.Tip="Send 4 echo requests (ICMP) and wait for the echo replies" />
+              </Grid>
+
+              <!-- Why it was refused - the red box, visible only while PingError has text -->
+              <Border Classes="Notification Error"
+                      IsVisible="{Binding PingError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock Text="{Binding PingError}" Classes="Body" TextWrapping="Wrap" />
+              </Border>
+
+              <!-- The results, line by line, in a fixed-width font like a command window. Visible once there is something -->
+              <Border Classes="GroupContainer" IsVisible="{Binding HasPingOutput}">
+                <SelectableTextBlock Text="{Binding PingOutput}" Classes="Caption" TextWrapping="Wrap"
+                                     FontFamily="Cascadia Mono, Consolas, Courier New, monospace" />
+              </Border>
+
+              <!-- Why the times are long: the simulation is slowed down on purpose, so it can be followed -->
+              <TextBlock Text="Each cable takes 0.4 s of simulation time, so the times are slow on purpose. A paused simulation makes the ping wait."
+                         Classes="Caption" TextWrapping="Wrap" />
+
+            </StackPanel>
+          </Border>
+
           <!-- ===== Section: ARP (step 19) - find the MAC address of an IP address, and the device's ARP table =====
                IsVisible = HasArp: shown only for a device that speaks IP (PC, laptop, server, router) - not for a switch -->
           <TextBlock Text="ARP" Classes="Label" IsVisible="{Binding HasArp}" />
