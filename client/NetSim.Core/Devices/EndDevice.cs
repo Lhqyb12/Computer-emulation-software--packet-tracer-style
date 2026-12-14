@@ -48,7 +48,8 @@ public abstract class EndDevice : NetworkDevice, IIpDevice
     // Purpose:       What an end device (PC, laptop, server) does with a frame that reached it (step 17 - its own answer
     //                to NetworkDevice's abstract ReceiveFrame).
     // Precondition:  receives inPort - the port it arrived on; frame - the frame; context - what it may do with it.
-    // Postcondition: returns nothing. A frame for some other device is dropped. A frame meant for this port (its MAC
+    // Postcondition: returns nothing. A frame with a VLAN tag is dropped (step 22). A frame for some other device is
+    //                dropped. A frame meant for this port (its MAC
     //                address) or for everyone (broadcast):
     //                - an ARP message -> the ARP code (step 19 - it answers a question about this device and ignores the
     //                  rest); then letters that waited for that answer go out (step 20);
@@ -61,6 +62,14 @@ public abstract class EndDevice : NetworkDevice, IIpDevice
     // "sealed override" = the answer for all three end devices, decided once here - Pc, Laptop and Server can't change it
     protected internal sealed override void ReceiveFrame(NetworkInterface inPort, EthernetFrame frame, IFrameContext context)
     {
+        // Step 22: a frame with a VLAN tag - only switches understand tags (it came out of a TRUNK port, which should lead
+        // to another switch). "is { } tag" = it has a tag - keep it in "tag"
+        if (frame.VlanTag is { } tag)
+        {
+            context.Drop(inPort, frame, $"a tagged frame (VLAN {tag}) - this device does not understand VLAN tags (is it plugged into a trunk port?)");
+            return;
+        }
+
         // For some other device -> throw it away
         if (!frame.IsBroadcast && frame.Destination != inPort.MacAddress)
         {

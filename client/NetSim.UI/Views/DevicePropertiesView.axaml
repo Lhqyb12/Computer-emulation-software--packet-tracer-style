@@ -275,28 +275,77 @@
             </StackPanel>
           </Border>
 
+          <!-- ===== Section: VLAN SETTINGS (step 22) - split the switch's ports into VLANs (Access) and link switches (Trunk) =====
+               IsVisible = IsSwitch: shown only for a switch -->
+          <TextBlock Text="VLAN SETTINGS" Classes="Label" IsVisible="{Binding IsSwitch}" />
+          <Border Classes="GroupContainer" IsVisible="{Binding IsSwitch}">
+            <StackPanel Spacing="{DynamicResource Space.SM}">
+
+              <!-- The port to set - the same kind of list as in IP SETTINGS. Picking one fills the boxes below -->
+              <ComboBox ItemsSource="{Binding VlanPorts}" SelectedItem="{Binding SelectedVlanPort, Mode=TwoWay}"
+                        HorizontalAlignment="Stretch">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate DataType="vm:DeviceInterfaceItem">
+                    <TextBlock Text="{Binding Name}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+
+              <!-- Access or Trunk. SelectedIndex TwoWay = 0 / 1 goes into VlanModeIndex -->
+              <ComboBox SelectedIndex="{Binding VlanModeIndex, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                <ComboBoxItem Content="Access - one VLAN (a PC is plugged in here)" />
+                <ComboBoxItem Content="Trunk - many VLANs, with a tag (to another switch)" />
+              </ComboBox>
+
+              <!-- Access: the port's VLAN. "!IsTrunkMode" = shown while Access is picked -->
+              <TextBox Text="{Binding AccessVlanInput, Mode=TwoWay}" PlaceholderText="VLAN number, e.g. 10" MaxLength="4"
+                       IsVisible="{Binding !IsTrunkMode}"
+                       Classes.Error="{Binding VlanError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+              <!-- Trunk: the VLANs it lets through. Shown while Trunk is picked -->
+              <TextBox Text="{Binding TrunkAllowedInput, Mode=TwoWay}" PlaceholderText="Allowed VLANs: all, or e.g. 10,20 or 10-30"
+                       IsVisible="{Binding IsTrunkMode}"
+                       Classes.Error="{Binding VlanError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+              <Button Content="Apply" Classes="Primary" HorizontalAlignment="Right" Command="{Binding ApplyVlanCommand}" />
+
+              <!-- Why it was refused - the red box, visible only while VlanError has text -->
+              <Border Classes="Notification Error"
+                      IsVisible="{Binding VlanError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock Text="{Binding VlanError}" Classes="Body" TextWrapping="Wrap" />
+              </Border>
+
+              <TextBlock Text="Every port starts as Access in VLAN 1. Ports in different VLANs do not hear each other. On a trunk, VLAN 1 travels without a tag; the others carry their VLAN number."
+                         Classes="Caption" TextWrapping="Wrap" />
+
+            </StackPanel>
+          </Border>
+
           <!-- ===== Section: MAC ADDRESS TABLE (step 18) - which address the switch learned behind which port =====
                IsVisible = IsSwitch: the whole section is shown only for a switch. It is read again every half second -->
           <TextBlock Text="MAC ADDRESS TABLE" Classes="Label" IsVisible="{Binding IsSwitch}" />
           <Border Classes="GroupContainer" IsVisible="{Binding IsSwitch}">
             <StackPanel Spacing="{DynamicResource Space.SM}">
 
-              <!-- The column titles. Grid with three columns: the address takes the room that is left ("*"), the port and
+              <!-- The column titles. Grid with four columns (step 22: the VLAN first, like Cisco): the address takes the room
+                   that is left ("*"), the VLAN, the port and
                    the age are fixed widths, so every row below lines up with them -->
-              <Grid ColumnDefinitions="*,56,40" IsVisible="{Binding HasMacTableRows}">
-                <TextBlock Grid.Column="0" Text="MAC address" Classes="Caption" FontWeight="SemiBold" />
-                <TextBlock Grid.Column="1" Text="Port" Classes="Caption" FontWeight="SemiBold" />
-                <TextBlock Grid.Column="2" Text="Age" Classes="Caption" FontWeight="SemiBold" HorizontalAlignment="Right" />
+              <Grid ColumnDefinitions="40,*,56,40" IsVisible="{Binding HasMacTableRows}">
+                <TextBlock Grid.Column="0" Text="VLAN" Classes="Caption" FontWeight="SemiBold" />
+                <TextBlock Grid.Column="1" Text="MAC address" Classes="Caption" FontWeight="SemiBold" />
+                <TextBlock Grid.Column="2" Text="Port" Classes="Caption" FontWeight="SemiBold" />
+                <TextBlock Grid.Column="3" Text="Age" Classes="Caption" FontWeight="SemiBold" HorizontalAlignment="Right" />
               </Grid>
 
-              <!-- One row per line of the table (MacTableRow). The same three columns as the titles -->
+              <!-- One row per line of the table (MacTableRow). The same four columns as the titles -->
               <ItemsControl ItemsSource="{Binding MacTableRows}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate DataType="vm:MacTableRow">
-                    <Grid ColumnDefinitions="*,56,40">
-                      <TextBlock Grid.Column="0" Text="{Binding MacAddressText}" Classes="Caption" />
-                      <TextBlock Grid.Column="1" Text="{Binding PortText}" Classes="Caption" />
-                      <TextBlock Grid.Column="2" Text="{Binding AgeText}" Classes="Caption" HorizontalAlignment="Right" />
+                    <Grid ColumnDefinitions="40,*,56,40">
+                      <TextBlock Grid.Column="0" Text="{Binding VlanText}" Classes="Caption" />
+                      <TextBlock Grid.Column="1" Text="{Binding MacAddressText}" Classes="Caption" />
+                      <TextBlock Grid.Column="2" Text="{Binding PortText}" Classes="Caption" />
+                      <TextBlock Grid.Column="3" Text="{Binding AgeText}" Classes="Caption" HorizontalAlignment="Right" />
                     </Grid>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
@@ -388,6 +437,8 @@
 
                     <!-- Where its cable goes, e.g. "Switch0 Fa0/1", or "Not connected" -->
                     <TextBlock Text="{Binding ConnectedToText, StringFormat='Connected to: {0}'}" Classes="Caption" />
+                    <!-- Step 22: a switch port's VLAN, e.g. "VLAN: Access · VLAN 10" - only for a switch (HasVlanText) -->
+                    <TextBlock Text="{Binding VlanText, StringFormat='VLAN: {0}'}" Classes="Caption" IsVisible="{Binding HasVlanText}" />
 
                     <!-- Step 10: the port's address and mask, e.g. "IP 192.168.1.10 / 255.255.255.0" ("IP - / -" when none).
                          The card's DataContext is the LINE, but "can this device have addresses?" belongs to the PANEL, so:

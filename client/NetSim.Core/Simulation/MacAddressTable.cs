@@ -23,9 +23,10 @@ public sealed class MacAddressTable
     // flood of made-up addresses from filling the program's memory
     public const int DefaultCapacity = 1024;
 
-    // The lines, found by their address. Dictionary = finding a line takes the same short time however many lines there
-    // are ("O(1)"). MacAddress can be the key because it is a "record struct" - two equal addresses count as the same key
-    private readonly Dictionary<MacAddress, MacTableEntry> _entries = [];
+    // The lines, found by their VLAN and address (step 22: a tuple key - "(int Vlan, MacAddress Mac)" = two values used
+    // together as ONE key). Dictionary = finding a line takes the same short time however many lines there
+    // are ("O(1)"). Two equal tuples count as the same key (MacAddress is a "record struct" - equal addresses are equal)
+    private readonly Dictionary<(int Vlan, MacAddress Mac), MacTableEntry> _entries = [];
 
     // Purpose:       Builds an empty table.
     // Precondition:  receives capacity - the most lines it may hold (above 0); agingTime - how long a line lives without
@@ -63,16 +64,17 @@ public sealed class MacAddressTable
 
     // Purpose:       LEARN - remembers that an address sits behind a port, as of now.
     // Precondition:  receives macAddress - the SOURCE address of a frame; port - the port it came in on; now - the
-    //                simulation time.
+    //                simulation time; vlan - step 22: the VLAN the frame belongs to (VLAN 1 when not given).
     // Postcondition: returns true when the address is in the table now (a new line, or its old line refreshed / moved to
     //                this port); false when the table is full - then the address was NOT learned (frames for it will be
     //                flooded, like for any unknown address).
-    public bool Learn(MacAddress macAddress, NetworkInterface port, TimeSpan now)
+    public bool Learn(MacAddress macAddress, NetworkInterface port, TimeSpan now, int vlan = Switching.VlanIds.Default)
     {
         ArgumentNullException.ThrowIfNull(port);   // null is not allowed
 
         // A NEW address and no room left? First throw away the lines that are too old - maybe that makes room
-        if (!_entries.ContainsKey(macAddress) && _entries.Count >= Capacity)
+        var key = (vlan, macAddress);   // step 22: the line's key - its VLAN and its address
+        if (!_entries.ContainsKey(key) && _entries.Count >= Capacity)
         {
             RemoveExpired(now);
 
@@ -83,24 +85,26 @@ public sealed class MacAddressTable
 
         // A new line in its place: a new address is added; a known one is refreshed (new time), and moved if it now
         // comes from another port (the device was plugged into another port)
-        _entries[macAddress] = new MacTableEntry(macAddress, port, now);
+        _entries[key] = new MacTableEntry(vlan, macAddress, port, now);
         return true;
     }
 
     // Purpose:       DECIDE - finds the port an address sits behind.
-    // Precondition:  receives macAddress - the DESTINATION address of a frame; now - the simulation time.
+    // Precondition:  receives macAddress - the DESTINATION address of a frame; now - the simulation time; vlan - step 22:
+    //                the frame's VLAN (VLAN 1 when not given) - an address learned in ANOTHER VLAN is not found.
     // Postcondition: returns the port, or null when the address is unknown. A line that is too old, or whose port is off
     //                or has no cable, is removed on the way, and counts as unknown.
-    public NetworkInterface? Lookup(MacAddress macAddress, TimeSpan now)
+    public NetworkInterface? Lookup(MacAddress macAddress, TimeSpan now, int vlan = Switching.VlanIds.Default)
     {
         // "TryGetValue" = is there a line for this address? true + the line in "entry", or false
-        if (!_entries.TryGetValue(macAddress, out var entry))
+        var key = (vlan, macAddress);
+        if (!_entries.TryGetValue(key, out var entry))
             return null;
 
         // The line is no longer true - forget it
         if (!IsStillValid(entry, now))
         {
-            _entries.Remove(macAddress);
+            _entries.Remove(key);
             return null;
         }
 
@@ -109,7 +113,7 @@ public sealed class MacAddressTable
 
     // Purpose:       Gives the lines that are still true - for the screen.
     // Precondition:  receives now - the simulation time.
-    // Postcondition: returns the lines, sorted by port name and then by address. Lines that are too old, or whose port is
+    // Postcondition: returns the lines, sorted by VLAN (step 22), port name and address. Lines that are too old, or whose port is
     //                off or has no cable, were removed first - so the screen never shows a line that is not true.
     public IReadOnlyList<MacTableEntry> GetEntries(TimeSpan now)
     {
@@ -117,7 +121,8 @@ public sealed class MacAddressTable
 
         // OrderBy / ThenBy = sort; the result is a new list - changing the table later does not change it
         return _entries.Values
-            .OrderBy(e => e.Port.Name, StringComparer.Ordinal)
+            .OrderBy(e => e.Vlan)                                     // step 22: by VLAN first, like Cisco
+            .ThenBy(e => e.Port.Name, StringComparer.Ordinal)
             .ThenBy(e => e.MacAddress.ToString(), StringComparer.Ordinal)
             .ToList();
     }
@@ -127,18 +132,18 @@ public sealed class MacAddressTable
     // Postcondition: returns how many lines were removed.
     public int RemoveExpired(TimeSpan now) =>
         _entries.Values.Where(e => now - e.LastSeen >= AgingTime)   // the old lines
-            .Select(e => e.MacAddress)
+            .Select(e => (e.Vlan, e.MacAddress))                      // step 22: the line's key
             .ToList()                                               // a separate list - a Dictionary can't change while it is being read
-            .Count(address => _entries.Remove(address));            // remove each one, and count them
+            .Count(key => _entries.Remove(key));                      // remove each one, and count them
 
     // Purpose:       FORGET - removes every line of one port (e.g. its cable was pulled out).
     // Precondition:  receives port - one of the switch's ports.
     // Postcondition: returns how many lines were removed.
     public int RemovePort(NetworkInterface port) =>
         _entries.Values.Where(e => ReferenceEquals(e.Port, port))
-            .Select(e => e.MacAddress)
+            .Select(e => (e.Vlan, e.MacAddress))                      // step 22: the line's key
             .ToList()
-            .Count(address => _entries.Remove(address));
+            .Count(key => _entries.Remove(key));
 
     // Purpose:       Empties the table (the "Clear table" button - like "clear mac address-table" on a real switch).
     // Precondition:  receives nothing.
@@ -150,10 +155,10 @@ public sealed class MacAddressTable
     // Postcondition: returns nothing.
     private void RemoveInvalid(TimeSpan now)
     {
-        var invalid = _entries.Values.Where(e => !IsStillValid(e, now)).Select(e => e.MacAddress).ToList();
+        var invalid = _entries.Values.Where(e => !IsStillValid(e, now)).Select(e => (e.Vlan, e.MacAddress)).ToList();
 
-        foreach (var address in invalid)
-            _entries.Remove(address);
+        foreach (var key in invalid)
+            _entries.Remove(key);
     }
 
     // Purpose:       Is a line still true?

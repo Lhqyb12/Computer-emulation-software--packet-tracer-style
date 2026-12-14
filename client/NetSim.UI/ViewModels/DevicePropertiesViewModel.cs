@@ -11,6 +11,7 @@ using NetSim.Application.State;            // brings in IApplicationState - the 
 using NetSim.Core.Devices;                 // brings in NetworkDevice and DeviceTypeRegistry (the kinds' screen names)
 using NetSim.Core.Networking;              // brings in NetworkInterface and InterfaceType (step 10)
 using NetSim.Core.Routing;                 // brings in RouteKind - connected or static (step 21)
+using NetSim.Core.Switching;               // brings in SwitchPortMode, VlanIds - Access / Trunk, VLAN numbers (step 22)
 using NetSim.UI.Common;                    // brings in ViewModelBase - the base class of every screen part
 
 namespace NetSim.UI.ViewModels;   // the "address" of this file: the ViewModels part of the UI layer
@@ -163,6 +164,35 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
     // Is a ping of the shown device still running? true = the Ping button is off until it ends
     [ObservableProperty]
     private bool _isPinging;
+
+    // ----- VLAN SETTINGS (step 22) - shown for a switch -----
+
+    // The switch's ports that can get VLAN settings (the same lines as the PORTS cards). Filled by LoadInterfaces
+    public ObservableCollection<DeviceInterfaceItem> VlanPorts { get; } = [];
+
+    // The port picked in VLAN SETTINGS. Picking another one shows its settings (OnSelectedVlanPortChanged)
+    [ObservableProperty]
+    private DeviceInterfaceItem? _selectedVlanPort;
+
+    // Access (0) or Trunk (1) - the place in the mode list. "NotifyPropertyChangedFor" = when it changes, the screen is
+    // also told that IsTrunkMode changed (it is worked out from it)
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsTrunkMode))]
+    private int _vlanModeIndex;
+
+    // true while Trunk is picked - the screen shows the "allowed VLANs" box instead of the "VLAN" box
+    public bool IsTrunkMode => VlanModeIndex == 1;
+
+    // The "VLAN" box (Access) and the "allowed VLANs" box (Trunk). Plain text - checked only when Apply is pressed
+    [ObservableProperty]
+    private string _accessVlanInput = "1";
+
+    [ObservableProperty]
+    private string _trunkAllowedInput = "all";
+
+    // Why Apply was refused, or null
+    [ObservableProperty]
+    private string? _vlanError;
 
     // ----- ROUTING TABLE (step 21) - shown for a router -----
 
@@ -541,6 +571,7 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         // Turn each line into text. "(int)" = whole seconds only; "now - LastSeen" = how long ago it was last heard from
         var rows = _simulation.GetMacTable(networkSwitch)
             .Select(e => new MacTableRow(
+                e.Vlan.ToString(CultureInfo.InvariantCulture),   // step 22
                 e.MacAddress.ToString(),
                 e.Port.ShortName,
                 $"{(int)(now - e.LastSeen).TotalSeconds}s"))
@@ -772,6 +803,71 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         RefreshPing();   // show "Pinging ..." at once, without waiting for the timer
     }
 
+    // ----- VLAN SETTINGS (step 22) -----
+
+    // Purpose:       Shows the picked switch port's VLAN settings in the boxes.
+    // Precondition:  receives nothing (uses the shown device and SelectedVlanPort).
+    // Postcondition: returns nothing - the mode, the VLAN box and the allowed box hold the port's settings (Access, "1",
+    //                "all" when no switch port is picked); no error is shown.
+    private void FillVlanInputs()
+    {
+        VlanError = null;
+
+        // "is Switch sw" and "is { } port" = a switch is shown AND a port is picked - keep them in "sw" and "port"
+        if (_device is Switch sw && SelectedVlanPort is { } port)
+        {
+            var settings = sw.GetPortVlan(port.Interface);
+            VlanModeIndex = settings.Mode == SwitchPortMode.Trunk ? 1 : 0;
+            AccessVlanInput = settings.AccessVlan.ToString(CultureInfo.InvariantCulture);
+            TrunkAllowedInput = settings.Allowed.ToString();
+        }
+        else
+        {
+            VlanModeIndex = 0;
+            AccessVlanInput = "1";
+            TrunkAllowedInput = "all";
+        }
+    }
+
+    // Purpose:       Called by CommunityToolkit whenever SelectedVlanPort changes ("partial" = it fills in a method the
+    //                toolkit declared) - another port was picked in VLAN SETTINGS.
+    // Precondition:  receives value - the new pick.
+    // Postcondition: returns nothing - the boxes show its settings (not during a reload - LoadInterfaces decides then).
+    partial void OnSelectedVlanPortChanged(DeviceInterfaceItem? value)
+    {
+        if (!_isReloading)
+        {
+            FillVlanInputs();
+        }
+    }
+
+    // Purpose:       The VLAN SETTINGS "Apply" button - gives the picked switch port the typed settings.
+    // Precondition:  receives nothing (uses the mode and the boxes). A switch and a port should be picked.
+    // Postcondition: returns nothing. The port uses the new settings (its card shows them), or VlanError says why not.
+    // [RelayCommand] = CommunityToolkit makes "ApplyVlanCommand", which the button calls
+    [RelayCommand]
+    private void ApplyVlan()
+    {
+        if (_device is not Switch sw || SelectedVlanPort is not { } port)
+            return;
+
+        var mode = IsTrunkMode ? SwitchPortMode.Trunk : SwitchPortMode.Access;
+
+        // Access needs a whole number (Core checks 1-4094); a trunk does not use this box
+        var vlan = VlanIds.Default;
+        if (mode == SwitchPortMode.Access &&
+            !int.TryParse(AccessVlanInput.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out vlan))
+        {
+            VlanError = $"Type the VLAN as a number from {VlanIds.Min} to {VlanIds.Max}, e.g. 10.";
+            return;
+        }
+
+        var result = _deviceService.SetSwitchPortVlan(sw, port.Interface, mode, vlan, TrunkAllowedInput);
+
+        // "? :" = success -> no error; failure -> the reason
+        VlanError = result.IsSuccess ? null : result.ErrorMessage;
+    }
+
     // ----- ROUTING TABLE (step 21) -----
 
     // Purpose:       Shows or hides the ROUTING TABLE section for the shown device.
@@ -944,11 +1040,13 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         // Remember WHICH port was picked - the real port, not its line (the lines are about to be replaced by new ones).
         // "?." = no line picked -> null
         var previousPort = SelectedPort?.Interface;
+        var previousVlanPort = SelectedVlanPort?.Interface;   // step 22: the same for VLAN SETTINGS
 
         _isReloading = true;   // from here, changes of SelectedPort are only the reload - OnSelectedPortChanged ignores them
 
         Interfaces.Clear();    // throw away the old lines
         IPv4Ports.Clear();     // of both lists
+        VlanPorts.Clear();     // step 22: and of the VLAN SETTINGS list
 
         // "is not null" = a device IS shown - build its lines (when it is null, the lists simply stay empty)
         if (_device is not null)
@@ -956,13 +1054,19 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
             // One new line per port, in the device's own order (DeviceInterfaceItem turns the port into text - parts 9.1, 10.7)
             foreach (var networkInterface in _device.Interfaces)
             {
-                var item = new DeviceInterfaceItem(networkInterface);   // the port's line
+                // the port's line - step 22: a switch port also gets its VLAN in words ("is Switch sw" = the device IS a switch)
+                var item = new DeviceInterfaceItem(networkInterface,
+                    _device is Switch sw ? sw.GetPortVlan(networkInterface).Describe() : null);
                 Interfaces.Add(item);                                   // every port goes into the PORTS list
 
                 // Every port except the Console port goes into the IP SETTINGS list too
                 if (networkInterface.InterfaceType != InterfaceType.Console)
                 {
                     IPv4Ports.Add(item);
+
+                    // Step 22: on a switch, the same ports can get VLAN settings
+                    if (_device is Switch)
+                        VlanPorts.Add(item);
                 }
             }
         }
@@ -970,6 +1074,7 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         // Pick the same port again. FirstOrDefault(test) = the first line whose port is the remembered one, or null if
         // none is (another device, or it is gone); "?? IPv4Ports.FirstOrDefault()" = then the first line (or null if empty)
         SelectedPort = IPv4Ports.FirstOrDefault(p => p.Interface == previousPort) ?? IPv4Ports.FirstOrDefault();
+        SelectedVlanPort = VlanPorts.FirstOrDefault(p => p.Interface == previousVlanPort) ?? VlanPorts.FirstOrDefault();   // step 22
 
         _isReloading = false;   // the reload is over
 
@@ -982,7 +1087,14 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         {
             FillIPv4Inputs();
         }
+
+        // Step 22: the same for VLAN SETTINGS - a different port shows its own settings; the same port keeps what was typed
+        if (SelectedVlanPort?.Interface != previousVlanPort)
+        {
+            FillVlanInputs();
+        }
     }
+
     // Purpose:       Step 12 - builds the one-line summary of the shown device's ports.
     // Precondition:  receives nothing (uses the shown device).
     // Postcondition: returns e.g. "8 ports · 2 up · 5 down · 1 off · 6 free", or "" when no device is shown.

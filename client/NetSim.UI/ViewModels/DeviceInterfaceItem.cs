@@ -12,9 +12,10 @@ namespace NetSim.UI.ViewModels;   // the "address" of this file: the ViewModels 
 public sealed class DeviceInterfaceItem
 {
     // Purpose:       Builds the line of one port, turning its details into text for the screen.
-    // Precondition:  receives networkInterface - the port to describe (not null).
+    // Precondition:  receives networkInterface - the port to describe (not null); vlanText - step 22: a switch port's
+    //                VLAN in words, or null (the default) for a port of another device.
     // Postcondition: returns nothing (a constructor) - every property below holds the port's details as text.
-    public DeviceInterfaceItem(NetworkInterface networkInterface)
+    public DeviceInterfaceItem(NetworkInterface networkInterface, string? vlanText = null)
     {
         // If no port was passed in (null), stop right away with a clear error - it would be a bug in the caller
         ArgumentNullException.ThrowIfNull(networkInterface);
@@ -22,6 +23,7 @@ public sealed class DeviceInterfaceItem
         // Step 10: keep the port itself - when the user picks this line in the IP settings list, the panel needs the REAL
         // port to hand to the device service (the texts below are only copies, for showing)
         Interface = networkInterface;
+        VlanText = vlanText;   // step 22: e.g. "Access · VLAN 10" for a switch port; null for other devices
 
         Name = networkInterface.Name;                                             // the full name, e.g. "FastEthernet0/1"
         ShortName = networkInterface.ShortName;                                   // the short name, e.g. "Fa0/1"
@@ -97,4 +99,6 @@ public sealed class DeviceInterfaceItem
     // Step 11 - turning the port on / off
     public bool IsEnabled { get; }                 // is the port turned on (true) or turned off by the user (false)
     public string ToggleText { get; }              // the button's text: "Turn off" or "Turn on"
+    public string? VlanText { get; }               // step 22: a switch port's VLAN, e.g. "Trunk · all VLANs" - null otherwise
+    public bool HasVlanText => VlanText is not null;   // step 22: show the VLAN line only for a switch port
 }

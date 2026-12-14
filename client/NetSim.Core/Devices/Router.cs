@@ -62,7 +62,8 @@ public class Router : NetworkDevice, IIpDevice
     // Purpose:       What a router does with a frame that reached it (step 17 - its own answer to NetworkDevice's
     //                abstract ReceiveFrame).
     // Precondition:  receives inPort - the port it arrived on; frame - the frame; context - what it may do with it.
-    // Postcondition: returns nothing. A frame for another device is dropped. A frame addressed to THIS port's MAC address
+    // Postcondition: returns nothing. A frame with a VLAN tag is dropped (step 22). A frame for another device is
+    //                dropped. A frame addressed to THIS port's MAC address
     //                or to everyone (broadcast):
     //                - an ARP message -> the ARP code (step 19 - it answers a question about this port's address and
     //                  ignores the rest); then letters that waited for that answer go out (step 20);
@@ -75,6 +76,14 @@ public class Router : NetworkDevice, IIpDevice
     // goes in a NEW frame, with new MAC addresses, and 1 off the TTL
     protected internal override void ReceiveFrame(NetworkInterface inPort, EthernetFrame frame, IFrameContext context)
     {
+        // Step 22: a frame with a VLAN tag - only switches understand tags (it came out of a TRUNK port, which should lead
+        // to another switch). "is { } tag" = it has a tag - keep it in "tag"
+        if (frame.VlanTag is { } tag)
+        {
+            context.Drop(inPort, frame, $"a tagged frame (VLAN {tag}) - this device does not understand VLAN tags (is it plugged into a trunk port?)");
+            return;
+        }
+
         // For another device -> not the router's business
         if (!frame.IsBroadcast && frame.Destination != inPort.MacAddress)
         {

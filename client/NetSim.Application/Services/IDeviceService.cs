@@ -4,6 +4,7 @@ using NetSim.Application.Common;   // brings in OperationResult - a "success / f
 using NetSim.Core.Devices;         // brings in NetworkDevice (a device) and DeviceType (its kind)
 using NetSim.Core.Networking;      // brings in NetworkInterface (a port), IPv4Address and SubnetMask - step 10
 using NetSim.Core.Routing;         // brings in RouteEntry and StaticRoute - a router's routing table (step 21)
+using NetSim.Core.Switching;       // brings in SwitchPortMode - Access or Trunk (step 22)
 using System.Collections.Generic;  // brings in IReadOnlyList (step 21)
 
 namespace NetSim.Application.Services;   // the "address" of this file: the Services part of the Application layer
@@ -126,4 +127,17 @@ public interface IDeviceService
     // Postcondition: returns an OperationResult: success (the project is marked "unsaved" when the state changed), or
     //                failure + why (InvalidState / NotFound as above).
     OperationResult SetRouterIpRouting(Router router, bool enabled);
+
+    // ----- VLANs of a switch's ports (step 22) -----
+
+    // Purpose:       Changes the VLAN settings of one switch port: Access in one VLAN, or Trunk with the VLANs it lets
+    //                through.
+    // Precondition:  receives networkSwitch - a switch of the open network; port - one of its ports; mode - Access or
+    //                Trunk; accessVlan - the VLAN for Access (1 to 4094); trunkAllowed - for Trunk: "all", or a list like
+    //                "10,20" / "10-30".
+    // Postcondition: returns an OperationResult: success (the port uses the new settings, its card shows them -
+    //                InterfacesChanged was raised - and the project is marked "unsaved"), or failure + why (InvalidState:
+    //                no project; NotFound: the switch is not in the open network; ValidationError: a bad VLAN number or
+    //                list, or a port of another device) - then nothing changed.
+    OperationResult SetSwitchPortVlan(Switch networkSwitch, NetworkInterface port, SwitchPortMode mode, int accessVlan, string? trunkAllowed);
 }

@@ -323,12 +323,13 @@ public sealed class SimulationEngine : IDisposable, IFrameSender
 
         // Purpose:       The device sends a frame out of one of its ports (see IFrameContext).
         // Precondition:  receives outPort; frame.
-        // Postcondition: returns nothing - the engine puts it on the next cable. Passing the SAME frame on (a switch) keeps
+        // Postcondition: returns nothing - the engine puts it on the next cable. Passing the SAME frame on (a switch - step
+        //                22: also a copy with another VLAN tag, which keeps the frame's id) keeps
         //                its hop count - that is how a switch loop is caught; a NEW frame (an answer, or a router's new
         //                envelope - step 21) starts again from 0: a loop of routers is stopped by the packet's TTL instead.
-        //                "ReferenceEquals" = is it the very same object
+        //                "frame.Id == delivered.Id" = is it the same frame (the same object, or a re-tagged copy of it)
         public void Send(NetworkInterface outPort, EthernetFrame frame) =>
-            engine.SendCore(outPort, frame, ReferenceEquals(frame, delivered) ? hops : 0);
+            engine.SendCore(outPort, frame, frame.Id == delivered.Id ? hops : 0);
 
         // Purpose:       The device took the frame (see IFrameContext).
         // Precondition:  receives inPort; frame.

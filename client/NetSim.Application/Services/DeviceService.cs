@@ -7,6 +7,7 @@ using NetSim.Core.Common.Exceptions; // brings in DomainException - the error Co
 using NetSim.Core.Devices;           // brings in NetworkDevice, DeviceType, NetworkDeviceFactory, DeviceTypeRegistry
 using NetSim.Core.Networking;        // brings in NetworkInterface, IPv4Address, SubnetMask, Ipv4InterfaceConfiguration (step 10)
 using NetSim.Core.Routing;           // brings in RouteEntry and StaticRoute - a router's routing table (step 21)
+using NetSim.Core.Switching;         // brings in SwitchPortMode, SwitchPortVlanSettings, AllowedVlans (step 22)
 using System.Collections.Generic;    // brings in IReadOnlyList (step 21)
 using NetSim.Core.Topology;          // brings in Network - all the devices and cables of the project
 
@@ -430,6 +431,42 @@ public sealed class DeviceService : IDeviceService
 
         router.SetIpRouting(enabled);
         _applicationState.MarkCurrentProjectDirty();
+        return OperationResult.Success();
+    }
+
+    // ----- VLANs of a switch's ports (step 22) -----
+
+    // Purpose:       Changes the VLAN settings of one switch port (see IDeviceService).
+    // Precondition:  receives networkSwitch - a switch of the open network; port; mode; accessVlan; trunkAllowed.
+    // Postcondition: returns success (InterfacesChanged raised, the project marked "unsaved") or failure + why.
+    public OperationResult SetSwitchPortVlan(Switch networkSwitch, NetworkInterface port, SwitchPortMode mode, int accessVlan, string? trunkAllowed)
+    {
+        ArgumentNullException.ThrowIfNull(networkSwitch);   // null is not allowed
+        ArgumentNullException.ThrowIfNull(port);
+
+        var failure = CheckDeviceInOpenNetwork(networkSwitch, out _);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        // "try" = Core refuses a bad VLAN number / list, or a port of another device, with a DomainException
+        try
+        {
+            // Access: the VLAN. Trunk: the allowed list - and the Access VLAN it had is remembered for switching back
+            var settings = mode == SwitchPortMode.Access
+                ? SwitchPortVlanSettings.Access(accessVlan)
+                : SwitchPortVlanSettings.Trunk(AllowedVlans.Parse(trunkAllowed), networkSwitch.GetPortVlan(port).AccessVlan);
+
+            networkSwitch.SetPortVlan(port, settings);
+        }
+        catch (DomainException ex)
+        {
+            return OperationResult.Failure(OperationErrorType.ValidationError, ex.Message);
+        }
+
+        _applicationState.MarkCurrentProjectDirty();       // saved with the project
+        InterfacesChanged?.Invoke(this, EventArgs.Empty);  // the port's card shows its new VLAN
         return OperationResult.Success();
     }
 
