@@ -8,8 +8,8 @@ using static NetSim.Core.Tests.TestNetwork;   // Add, Cable, SetIp - the shared 
 namespace NetSim.Core.Tests;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
 
 // Step 20: tests of ping - a PC pings another one in its network (ARP first, the letter waits for the answer), the
-// answer comes back with the time and the TTL, a missing answer is a timeout, a router answers pings to its own ports but
-// does not route yet, and pinging the device's own address never touches a cable.
+// answer comes back with the time and the TTL, a missing answer is a timeout, a router answers pings to its own ports
+// (routing between networks: RoutingTests, step 21), and pinging the device's own address never touches a cable.
 // Like the other test files, the engine runs without its clock thread: the tests call Tick() themselves.
 public class PingTests
 {
@@ -198,21 +198,6 @@ public class PingTests
 
         Assert.Equal(0, ping.Received);
         Assert.Equal(2, ping.Lines.Count(l => l == "Request timed out."));
-    }
-
-    [Fact]
-    // Purpose:       Test - another network: the letter goes to the default gateway, but the router does not route yet
-    //                (step 21) - it drops it with that reason, and the attempts time out.
-    // Precondition:  receives nothing.
-    // Postcondition: returns nothing - the test passes or fails.
-    public void Another_network_is_not_routed_yet()
-    {
-        var lan = new Lan();
-
-        var ping = lan.Ping(lan.Pc1, "10.0.0.5", count: 1);
-
-        Assert.Equal(0, ping.Received);
-        Assert.Contains(lan.Dropped, d => d.Device == "R1" && d.Reason!.Contains("step 21"));
     }
 
     [Fact]

@@ -10,6 +10,7 @@ using NetSim.Application.Services;         // brings in IDeviceService (rename) 
 using NetSim.Application.State;            // brings in IApplicationState - the open network
 using NetSim.Core.Devices;                 // brings in NetworkDevice and DeviceTypeRegistry (the kinds' screen names)
 using NetSim.Core.Networking;              // brings in NetworkInterface and InterfaceType (step 10)
+using NetSim.Core.Routing;                 // brings in RouteKind - connected or static (step 21)
 using NetSim.UI.Common;                    // brings in ViewModelBase - the base class of every screen part
 
 namespace NetSim.UI.ViewModels;   // the "address" of this file: the ViewModels part of the UI layer
@@ -163,9 +164,41 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
     [ObservableProperty]
     private bool _isPinging;
 
+    // ----- ROUTING TABLE (step 21) - shown for a router -----
+
+    // Is the shown device a router? true = the ROUTING TABLE section is visible
+    [ObservableProperty]
+    private bool _isRouter;
+
+    // The table's lines (RouteRow - text only, plus the static route for Remove). Filled again by RefreshRoutingTable
+    public ObservableCollection<RouteRow> RouteRows { get; } = [];
+
+    // The three boxes of "Add static route". Plain text - checked only when the button is pressed.
+    // The mask starts as 255.255.255.0 - the most common one
+    [ObservableProperty]
+    private string _routeNetworkInput = string.Empty;
+
+    [ObservableProperty]
+    private string _routeMaskInput = "255.255.255.0";
+
+    [ObservableProperty]
+    private string _routeNextHopInput = string.Empty;
+
+    // Why adding (or removing) a route was refused, or null
+    [ObservableProperty]
+    private string? _routeError;
+
+    // The router's "IP routing" box (on = it passes packets between networks). Changing it calls the service
+    // (OnIpRoutingEnabledChanged) - except while the panel itself fills it in (_isLoadingRouting)
+    [ObservableProperty]
+    private bool _ipRoutingEnabled;
+
+    // true only while ShowRoutingSection fills IpRoutingEnabled from the router - so that is not taken as a user change
+    private bool _isLoadingRouting;
+
     // Reads the shown device's live sections again every half second (the switch's MAC table - step 18; the ARP table -
-    // step 19; the ping's lines - step 20) - so new lines appear, ages go up, and old lines disappear by themselves.
-    // It runs only while one of them is shown.
+    // step 19; the ping's lines - step 20; the routing table - step 21: a cable unplugged removes its connected line) -
+    // so new lines appear, ages go up, and old lines disappear by themselves. It runs only while one of them is shown.
     // A DispatcherTimer runs its Tick on the UI thread - the thread the tables belong to
     private readonly DispatcherTimer _tablesTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
 
@@ -447,9 +480,10 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         ShowMacTableSection();   // step 18
         ShowArpSection();        // step 19
         ShowPingSection();       // step 20
+        ShowRoutingSection();    // step 21
 
         // "||" = OR: a section is shown -> refresh it every half second; none -> no need for the timer
-        if (IsSwitch || HasArp || HasPing)
+        if (IsSwitch || HasArp || HasPing || IsRouter)
             _tablesTimer.Start();
         else
             _tablesTimer.Stop();
@@ -463,7 +497,8 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
     {
         RefreshMacTable();
         RefreshArpTable();
-        RefreshPing();   // step 20: new lines of a running ping
+        RefreshPing();           // step 20: new lines of a running ping
+        RefreshRoutingTable();   // step 21: connected lines come and go with the cables
     }
 
     // ----- The MAC address table (step 18) -----
@@ -735,6 +770,168 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         // "? :" = success -> no error; failure -> the reason
         PingError = result.IsSuccess ? null : result.ErrorMessage;
         RefreshPing();   // show "Pinging ..." at once, without waiting for the timer
+    }
+
+    // ----- ROUTING TABLE (step 21) -----
+
+    // Purpose:       Shows or hides the ROUTING TABLE section for the shown device.
+    // Precondition:  receives nothing (uses the shown device).
+    // Postcondition: returns nothing. For a router: the section is visible, the IP routing box shows its state and the
+    //                table is read. Otherwise (another device, or the panel closed): hidden, and no lines. The three
+    //                boxes and the error start fresh.
+    private void ShowRoutingSection()
+    {
+        RouteError = null;                    // no old error from another device
+        RouteNetworkInput = string.Empty;     // nor its typed route
+        RouteMaskInput = "255.255.255.0";
+        RouteNextHopInput = string.Empty;
+
+        // "is Router router" = the shown device IS a router - keep it as one in "router"
+        if (_device is Router router)
+        {
+            IsRouter = true;
+
+            // Fill the box from the router - NOT a user change, so the service is not called (see OnIpRoutingEnabledChanged)
+            _isLoadingRouting = true;
+            IpRoutingEnabled = router.IpRoutingEnabled;
+            _isLoadingRouting = false;
+
+            RefreshRoutingTable();
+        }
+        else
+        {
+            IsRouter = false;
+            RouteRows.Clear();
+        }
+    }
+
+    // Purpose:       Reads the shown router's routing table again, and shows it.
+    // Precondition:  receives nothing (uses the shown device). On the UI thread.
+    // Postcondition: returns nothing - RouteRows holds one row per line (nothing is rebuilt when the rows are the same).
+    private void RefreshRoutingTable()
+    {
+        if (_device is not Router router)
+            return;
+
+        // Turn each line into text. "switch" on the kind: connected / static that works / static that waits
+        var rows = _deviceService.GetRoutingTable(router)
+            .Select(e => new RouteRow(
+                e.Kind == RouteKind.Connected ? "C" : "S",
+                $"{e.Network}/{e.Mask.PrefixLength}",
+                e.Kind == RouteKind.Connected
+                    ? $"directly connected, {e.Port!.ShortName}"
+                    : e.IsActive
+                        ? $"via {e.NextHop} ({e.Port!.ShortName})"
+                        : $"via {e.NextHop} - not reachable now (no working port in its network)",
+                e.IsActive,
+                e.Static))
+            .ToList();
+
+        // The same rows as on the screen? (records compare by value) - then leave the list alone (no flicker)
+        if (rows.SequenceEqual(RouteRows))
+            return;
+
+        RouteRows.Clear();
+        foreach (var row in rows)
+            RouteRows.Add(row);
+    }
+
+    // Purpose:       The "Add route" button - adds the typed static route to the shown router.
+    // Precondition:  receives nothing (uses the three boxes). A router should be shown.
+    // Postcondition: returns nothing. The route is in the table (the boxes empty again, the mask back to /24), or
+    //                RouteError says why not.
+    // [RelayCommand] = CommunityToolkit makes "AddStaticRouteCommand", which the button calls
+    [RelayCommand]
+    private void AddStaticRoute()
+    {
+        if (_device is not Router router)
+            return;
+
+        // The three boxes must hold addresses / a mask - checked one by one, so the message says which one is wrong
+        if (!IPv4Address.TryParse(RouteNetworkInput, out var network))
+        {
+            RouteError = "Type the destination network as an address, e.g. 172.16.0.0 (or 0.0.0.0 for the default route).";
+            return;
+        }
+
+        if (!TryParseMask(RouteMaskInput, out var mask))
+        {
+            RouteError = "Type the mask like 255.255.255.0, or its length like /24 (0.0.0.0 or /0 for the default route).";
+            return;
+        }
+
+        if (!IPv4Address.TryParse(RouteNextHopInput, out var nextHop))
+        {
+            RouteError = "Type the next hop as the IP address of the next router, e.g. 10.0.0.2.";
+            return;
+        }
+
+        // The service checks the rest (a network address, not our own address, not twice, not too many)
+        var result = _deviceService.AddStaticRoute(router, network, mask, nextHop);
+        if (!result.IsSuccess)
+        {
+            RouteError = result.ErrorMessage;
+            return;
+        }
+
+        // Done - empty boxes for the next route
+        RouteError = null;
+        RouteNetworkInput = string.Empty;
+        RouteMaskInput = "255.255.255.0";
+        RouteNextHopInput = string.Empty;
+        RefreshRoutingTable();   // show it at once
+    }
+
+    // Purpose:       A row's "Remove" button - removes that static route from the shown router.
+    // Precondition:  receives row - the row whose button was pressed (CommandParameter).
+    // Postcondition: returns nothing - the route is gone, or RouteError says why not.
+    // [RelayCommand] on a method WITH a parameter = "RemoveStaticRouteCommand", and the button's row arrives as "row"
+    [RelayCommand]
+    private void RemoveStaticRoute(RouteRow? row)
+    {
+        // Nothing sent, not a static row, or not a router shown - nothing to remove
+        if (row?.Route is not { } route || _device is not Router router)
+            return;
+
+        var result = _deviceService.RemoveStaticRoute(router, route);
+        RouteError = result.IsSuccess ? null : result.ErrorMessage;
+        RefreshRoutingTable();
+    }
+
+    // Purpose:       Called by CommunityToolkit whenever IpRoutingEnabled changes ("partial" = it fills in a method the
+    //                toolkit declared) - the user ticked or cleared the IP routing box.
+    // Precondition:  receives value - the new state.
+    // Postcondition: returns nothing. The router uses the new state (the project is marked "unsaved"), or RouteError says
+    //                why not. Nothing happens while the panel itself fills the box in.
+    partial void OnIpRoutingEnabledChanged(bool value)
+    {
+        if (_isLoadingRouting || _device is not Router router)
+            return;
+
+        var result = _deviceService.SetRouterIpRouting(router, value);
+        RouteError = result.IsSuccess ? null : result.ErrorMessage;
+    }
+
+    // Purpose:       Reads a mask typed either way: "255.255.255.0", or its length "/24" or "24".
+    // Precondition:  receives text - what was typed.
+    // Postcondition: returns true and the mask in "mask" when it is a valid mask; false otherwise.
+    private static bool TryParseMask(string? text, out SubnetMask mask)
+    {
+        var trimmed = (text ?? string.Empty).Trim();
+
+        // The dotted form
+        if (SubnetMask.TryParse(trimmed, out mask))
+            return true;
+
+        // The length form: an optional "/" and a whole number from 0 to 32. "TrimStart('/')" = drop a "/" at the start
+        if (int.TryParse(trimmed.TrimStart('/'), NumberStyles.None, CultureInfo.InvariantCulture, out var length) &&
+            length is >= 0 and <= 32)
+        {
+            mask = SubnetMask.FromPrefixLength(length);
+            return true;
+        }
+
+        return false;
     }
 
     // Purpose:       Builds the port lines of the shown device again, keeping the port picked in IP SETTINGS.

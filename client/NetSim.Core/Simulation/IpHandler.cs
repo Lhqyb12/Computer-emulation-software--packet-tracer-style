@@ -10,11 +10,13 @@ namespace NetSim.Core.Simulation;   // the namespace = the "address" of the clas
 //
 // WHAT IT DOES:
 //   - Send: packs content into a letter (source / destination IP, TTL), picks the port and the next device (the
-//     destination itself, or the default gateway), and puts the letter into an envelope to that device's MAC address.
-//     MAC address not known yet? The letter WAITS (like on Windows - so even the first ping succeeds), an ARP question
-//     goes out, and SendWaiting sends the letter as soon as the answer arrives.
+//     destination itself, the default gateway, or - on a router - what the routing table says), and puts the letter into
+//     an envelope to that device's MAC address. MAC address not known yet? The letter WAITS (like on Windows - so even
+//     the first ping succeeds), an ARP question goes out, and SendWaiting sends the letter as soon as the answer arrives.
 //   - Receive: a letter reached the device. Not addressed to it -> it says so (the device decides what to do). For it:
-//     an echo request (a ping) -> it answers it; an echo reply -> it tells whoever waits for it (EchoReplyReceived).
+//     an echo request (a ping) -> it answers it; an echo reply / an ICMP error -> it tells whoever waits for it.
+//   - Forward (step 21, a router): passes on a letter for another network - 1 off the TTL, the routing table picks the
+//     next device, a NEW envelope. No way, or the TTL ran out -> an ICMP error goes back to the sender.
 // THREADS: used only on the thread that owns the network (the UI thread).
 // "sealed" = no other class can be built on this one
 public sealed class IpHandler
@@ -33,17 +35,19 @@ public sealed class IpHandler
 
     // Purpose:       Builds the IP code of one device.
     // Precondition:  receives initialTtl - the TTL every letter of this device starts with (1 to 255): 128 on a PC (like
-    //                Windows), 255 on a router (like Cisco).
+    //                Windows), 255 on a router (like Cisco); resolver - step 21: the device's rule for "where does it go
+    //                first?" (a router gives its routing table), or null for the rule of an end device.
     // Postcondition: returns nothing (a constructor). Throws ArgumentOutOfRangeException when the TTL is out of range.
-    public IpHandler(int initialTtl)
+    public IpHandler(int initialTtl, INextHopResolver? resolver = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(initialTtl, 1);                       // 0 or less is not allowed
         ArgumentOutOfRangeException.ThrowIfGreaterThan(initialTtl, Ipv4Packet.MaxTtl);    // above 255 does not fit
         InitialTtl = initialTtl;
+        Arp = new ArpHandler(resolver);   // the ARP code decides "where first" with the same rule
     }
 
     // The device's ARP code and ARP table - the IP code HAS it (it needs it before every letter)
-    public ArpHandler Arp { get; } = new();
+    public ArpHandler Arp { get; }
 
     // The TTL this device's letters start with
     public int InitialTtl { get; }
@@ -53,6 +57,9 @@ public sealed class IpHandler
 
     // Raised when an echo reply (a ping answer) addressed to this device arrives - a PingSession listens to it
     public event EventHandler<EchoReplyEventArgs>? EchoReplyReceived;
+
+    // Step 21: raised when an ICMP error (a router could not pass one of our letters on) arrives - a PingSession listens
+    public event EventHandler<IcmpErrorEventArgs>? IcmpErrorReceived;
 
     // Purpose:       Is an IP address one of this device's own addresses (on any of its ports)?
     // Precondition:  receives ports - the device's ports; address - the address to check.
@@ -67,22 +74,94 @@ public sealed class IpHandler
     // Precondition:  receives ports - the device's ports; destination - the final destination; payload - the content;
     //                now - the simulation time; sender - what puts frames on the cables (the engine, or the context of
     //                a frame being handled); source - the letter's source address, or null for the address of the port
-    //                it goes out of (an answer passes the address that was asked about).
+    //                it goes out of (an answer passes the address that was asked about); ttl - step 21: the TTL to start
+    //                with, or null for InitialTtl (a ping may ask for a small one).
     // Postcondition: returns Sent (the envelope is on its way) or WaitingForArp (the letter waits; an ARP question went
     //                out, unless one is already on its way for the same next device). Throws DomainException, with a
     //                clear reason, when it can't be sent at all (see ArpHandler.ResolveNextHop).
     public IpSendResult Send(IEnumerable<NetworkInterface> ports, IPv4Address destination, IpPayload payload, TimeSpan now,
-        IFrameSender sender, IPv4Address? source = null)
+        IFrameSender sender, IPv4Address? source = null, int? ttl = null)
     {
         ArgumentNullException.ThrowIfNull(payload);   // null is not allowed
         ArgumentNullException.ThrowIfNull(sender);
 
-        // Where it goes first: out of which port, to the destination itself or to the default gateway (throws when it can't)
+        // Where it goes first: out of which port, to which next device (throws when there is no way)
         var hop = Arp.ResolveNextHop(ports, destination);
 
-        // The letter. "??" = the given source, or else the address of the port it goes out of
-        var packet = new Ipv4Packet(source ?? hop.Port.IPv4Configuration!.Address, destination, InitialTtl, payload);
+        // The letter. "??" = the given value, or else the default (the port's address / the device's TTL)
+        var packet = new Ipv4Packet(source ?? hop.Port.IPv4Configuration!.Address, destination, ttl ?? InitialTtl, payload);
 
+        return Transmit(hop, packet, now, sender);
+    }
+
+    // Purpose:       Step 21 - a router passes on a letter that is NOT for it (its ReceiveFrame calls it when IP routing
+    //                is on): 1 off the TTL, the routing table picks the next device, and the letter goes out in a NEW
+    //                envelope (the old one stays behind).
+    // Precondition:  receives inPort - the port it came in on; frame - the old envelope; packet - the letter; context -
+    //                what the router may do.
+    // Postcondition: returns nothing. The letter went on (or waits for ARP) with TTL - 1; or it was dropped, with the
+    //                reason, and an ICMP error went back to its sender: "TTL expired in transit" when its TTL ran out,
+    //                "destination net unreachable" when the routing table has no line for it.
+    public void Forward(NetworkInterface inPort, EthernetFrame frame, Ipv4Packet packet, IFrameContext context)
+    {
+        ArgumentNullException.ThrowIfNull(inPort);   // null is not allowed
+        ArgumentNullException.ThrowIfNull(frame);
+        ArgumentNullException.ThrowIfNull(packet);
+        ArgumentNullException.ThrowIfNull(context);
+
+        // 1. The TTL: taking 1 off would leave 0 -> the letter dies here (this is what stops a letter going round forever)
+        if (packet.Ttl <= 1)
+        {
+            context.Drop(inPort, frame, $"the TTL ran out - the packet to {packet.Destination} is thrown away");
+            SendError(inPort, packet, IcmpErrorMessage.TtlExceeded(packet), context);
+            return;
+        }
+
+        // 2. Where to: the routing table's most exact line (throws when there is none)
+        NextHop hop;
+        try
+        {
+            hop = Arp.ResolveNextHop(inPort.Device.Interfaces, packet.Destination);
+        }
+        catch (DomainException)
+        {
+            context.Drop(inPort, frame, $"no route to {packet.Destination}");
+            SendError(inPort, packet, IcmpErrorMessage.NetUnreachable(packet), context);
+            return;
+        }
+
+        // 3. The SAME letter with 1 off its TTL, into a new envelope to the next device (or it waits for ARP)
+        Transmit(hop, packet.WithTtl(packet.Ttl - 1), context.Now, context);
+    }
+
+    // Purpose:       Step 21 - sends an ICMP error about a letter back to the letter's sender.
+    // Precondition:  receives inPort - the port the failed letter came in on (its address is the error's source);
+    //                original - the failed letter; error - the message; context - what the router may do.
+    // Postcondition: returns nothing. The error is on its way - unless the failed letter was itself an ICMP error (never
+    //                an error about an error - two routers could otherwise answer each other forever), or there is no
+    //                way back (then it is simply not sent).
+    private void SendError(NetworkInterface inPort, Ipv4Packet original, IcmpErrorMessage error, IFrameContext context)
+    {
+        if (original.Payload is IcmpErrorMessage)
+            return;
+
+        try
+        {
+            Send(inPort.Device.Interfaces, original.Source, error, context.Now, context, source: inPort.IPv4Configuration?.Address);
+        }
+        catch (DomainException)
+        {
+            // No way back to the sender - nothing more to do (it will see "Request timed out")
+        }
+    }
+
+    // Purpose:       Puts a written letter into an envelope to the next device and sends it - or, when that device's MAC
+    //                address is not known yet, keeps it waiting and asks ARP (shared by Send and Forward).
+    // Precondition:  receives hop - where it goes; packet - the letter; now - the simulation time; sender - what puts
+    //                frames on the cables.
+    // Postcondition: returns Sent or WaitingForArp.
+    private IpSendResult Transmit(NextHop hop, Ipv4Packet packet, TimeSpan now, IFrameSender sender)
+    {
         // Letters that waited too long are forgotten first - so a new question goes out if the old one was not answered
         RemoveExpiredWaiting(now);
 
@@ -141,9 +220,9 @@ public sealed class IpHandler
     // Precondition:  receives inPort - the port it came in on; frame - the envelope; packet - the letter inside it;
     //                context - what the device may do (accept, drop, send).
     // Postcondition: returns false when the letter is NOT addressed to one of this device's addresses - nothing was done,
-    //                the device decides (a PC drops it; a router will route it in step 21). Otherwise returns true: the
+    //                the device decides (a PC drops it; a router passes it on - Forward, step 21). Otherwise returns true: the
     //                frame was accepted, and an echo request was answered (to the letter's source) or an echo reply was
-    //                reported through EchoReplyReceived.
+    //                reported through EchoReplyReceived, or an ICMP error through IcmpErrorReceived (step 21).
     public bool Receive(NetworkInterface inPort, EthernetFrame frame, Ipv4Packet packet, IFrameContext context)
     {
         ArgumentNullException.ThrowIfNull(inPort);   // null is not allowed
@@ -159,7 +238,15 @@ public sealed class IpHandler
         // For us - take it
         context.Accept(inPort, frame);
 
-        // Only ICMP echo messages exist so far. "is IcmpEchoMessage echo" = the content IS one - keep it as one in "echo"
+        // Step 21: an ICMP error about one of OUR letters (a router could not pass it on) - tell whoever waits for it
+        if (packet.Payload is IcmpErrorMessage error)
+        {
+            IcmpErrorReceived?.Invoke(this, new IcmpErrorEventArgs(packet.Source, error, context.Now));
+            return true;
+        }
+
+        // Otherwise only ICMP echo messages exist so far. "is not IcmpEchoMessage echo" = it is not one - nothing more to
+        // do; otherwise keep it as one in "echo"
         if (packet.Payload is not IcmpEchoMessage echo)
             return true;
 

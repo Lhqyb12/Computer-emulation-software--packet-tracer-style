@@ -12,12 +12,25 @@ namespace NetSim.Core.Simulation;   // the namespace = the "address" of the clas
 //     builds the question "who has this IP? tell me", to be sent to everyone (broadcast).
 //   - Receive: an ARP message reached the device. A question about one of ITS addresses -> it remembers the asker and
 //     answers it directly (only to it). An answer -> it remembers it. Anything about another address -> it ignores it.
-//   - ResolveNextHop (step 20): where something for an IP address goes first - out of which port, to the destination
-//     itself or to the default gateway. Start uses it, and so does the IP code (IpHandler) when it sends a ping.
+//   - ResolveNextHop (steps 20-21): where something for an IP address goes first - out of which port, to which next
+//     device. The DEVICE decides (step 21): a PC by its network and default gateway, a router by its routing table.
 // THREADS: used only on the thread that owns the network (the UI thread).
 // "sealed" = no other class can be built on this one
 public sealed class ArpHandler
 {
+    // Step 21: the device's own rule for "where does it go first?" - a PC's (same network / default gateway) or a
+    // router's (its routing table)
+    private readonly INextHopResolver _resolver;
+
+    // Purpose:       Builds the ARP code of one device.
+    // Precondition:  receives resolver - the device's rule for "where does it go first?", or null for the rule of an end
+    //                device (HostNextHopResolver: same network or default gateway).
+    // Postcondition: returns nothing (a constructor).
+    public ArpHandler(INextHopResolver? resolver = null)
+    {
+        _resolver = resolver ?? HostNextHopResolver.Instance;   // "??" = the end-device rule when none was given
+    }
+
     // This device's ARP table - its memory of IP -> MAC. NOT saved with the project (a device learns it again)
     public ArpCache Cache { get; } = new(ArpCache.DefaultCapacity, TimeSpan.FromSeconds(ArpCache.DefaultAgingTimeSeconds));
 
@@ -42,43 +55,13 @@ public sealed class ArpHandler
     }
 
     // Purpose:       Step 20 - decides where something addressed to an IP address goes first: out of which port, and to
-    //                which IP address (the destination itself in the same network, or the default gateway). Used by
-    //                Start (ARP) and by the IP code (ping).
+    //                which IP address. Used by Start (ARP) and by the IP code (ping, and a router passing packets on).
+    //                Step 21: the DEVICE's own rule decides (the resolver it gave): a PC - same network or default
+    //                gateway; a router - its routing table.
     // Precondition:  receives ports - the device's ports; destination - the final destination's IP address.
-    // Postcondition: returns the next hop. Throws DomainException, with a clear reason, when it can't be done:
-    //                destination is the device's own address; the device has no working port with an IP address; or
-    //                the destination is in another network and there is no default gateway.
-    public NextHop ResolveNextHop(IEnumerable<NetworkInterface> ports, IPv4Address destination)
-    {
-        ArgumentNullException.ThrowIfNull(ports);   // null is not allowed
-
-        // The ports that can speak IP: they have an IP address and a MAC address, are on, and have a cable.
-        // ToList = a list we can look through more than once
-        var ipPorts = ports
-            .Where(p => p.IPv4Configuration is not null && p.MacAddress is not null && p.IsEnabled && p.IsConnected)
-            .ToList();
-
-        if (ipPorts.Count == 0)
-            throw new DomainException("This device has no connected port with an IP address. Give a port an IP address and plug in a cable.");
-
-        // Sending to our own address over the network makes no sense
-        if (ipPorts.Any(p => p.IPv4Configuration!.Address == destination))
-            throw new DomainException($"{destination} is this device's own address.");
-
-        // 1. Is the destination in the network of one of our ports? Then it goes straight to it, from that port
-        var port = ipPorts.FirstOrDefault(p => IsInNetwork(p.IPv4Configuration!, destination));
-        if (port is not null)
-            return new NextHop(port, destination, ViaGateway: false);
-
-        // 2. No - it is in ANOTHER network. Then the next step is the router: our default gateway
-        port = ipPorts.FirstOrDefault(p => p.IPv4DefaultGateway is not null);
-
-        if (port is null)
-            throw new DomainException($"{destination} is in another network, and no default gateway is set - this device does not know where to send it.");
-
-        // ".Value" = the address inside the "IPv4Address?"
-        return new NextHop(port, port.IPv4DefaultGateway!.Value, ViaGateway: true);
-    }
+    // Postcondition: returns the next hop. Throws DomainException, with a clear reason, when there is no way.
+    public NextHop ResolveNextHop(IEnumerable<NetworkInterface> ports, IPv4Address destination) =>
+        _resolver.ResolveNextHop(ports, destination);
 
     // Purpose:       Step 20 - builds an ARP question "who has askedIp? tell me", from a port's addresses, to everyone.
     // Precondition:  receives port - the asking port (it has a MAC and an IP address); askedIp - the address asked about.
@@ -129,11 +112,4 @@ public sealed class ArpHandler
             context.Send(inPort, reply);
         }
     }
-
-    // Purpose:       Is an IP address in the network of a port?
-    // Precondition:  receives configuration - the port's address and mask; address - the address to check.
-    // Postcondition: returns true when both have the same NETWORK part - the bits the mask keeps ("&" = bitwise AND).
-    //                E.g. 192.168.1.10 / 255.255.255.0 and 192.168.1.20 -> both 192.168.1.0 -> true.
-    private static bool IsInNetwork(Ipv4InterfaceConfiguration configuration, IPv4Address address) =>
-        (configuration.Address.Value & configuration.SubnetMask.Value) == (address.Value & configuration.SubnetMask.Value);
 }

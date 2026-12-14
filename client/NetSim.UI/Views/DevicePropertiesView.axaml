@@ -117,6 +117,69 @@
             </StackPanel>
           </Border>
 
+          <!-- ===== Section: ROUTING TABLE (step 21) - where the router sends a packet for each network =====
+               IsVisible = IsRouter: shown only for a router -->
+          <TextBlock Text="ROUTING TABLE" Classes="Label" IsVisible="{Binding IsRouter}" />
+          <Border Classes="GroupContainer" IsVisible="{Binding IsRouter}">
+            <StackPanel Spacing="{DynamicResource Space.SM}">
+
+              <!-- IP routing on / off (like "no ip routing" on Cisco). TwoWay = a tick goes back to the view model, which
+                   tells the service (OnIpRoutingEnabledChanged) -->
+              <CheckBox Content="IP routing - pass packets between networks" IsChecked="{Binding IpRoutingEnabled, Mode=TwoWay}"
+                        ToolTip.Tip="Off = the router does not pass packets on (it still answers pings to its own addresses)" />
+
+              <!-- The lines: one row each - the code (C / S), the network, and the details under it.
+                   A static line has a Remove button; a line that is not used now is greyed out (Opacity) -->
+              <ItemsControl ItemsSource="{Binding RouteRows}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <StackPanel Spacing="6" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="vm:RouteRow">
+                    <!-- Grid: the code in a narrow column, the text in the rest, the Remove button at the end.
+                         Opacity = RowOpacity: 1 for a line in use, 0.5 (greyed out) for a static line that waits -->
+                    <Grid ColumnDefinitions="20,*,Auto" ColumnSpacing="6" Opacity="{Binding RowOpacity}">
+                      <TextBlock Grid.Column="0" Text="{Binding CodeText}" Classes="Caption" FontWeight="Bold" VerticalAlignment="Top" />
+                      <StackPanel Grid.Column="1" Spacing="0">
+                        <TextBlock Text="{Binding DestinationText}" Classes="Caption" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding DetailsText}" Classes="Caption" TextWrapping="Wrap" />
+                      </StackPanel>
+                      <!-- $parent[ItemsControl] = climb up to the list; its DataContext is the panel's view model.
+                           CommandParameter="{Binding}" = this row, so the command knows which route to remove -->
+                      <Button Grid.Column="2" Content="Remove" Classes="Secondary" VerticalAlignment="Center"
+                              IsVisible="{Binding CanRemove}"
+                              Command="{Binding $parent[ItemsControl].((vm:DevicePropertiesViewModel)DataContext).RemoveStaticRouteCommand}"
+                              CommandParameter="{Binding}" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+
+              <!-- Add a static route: network, mask, next hop - like "ip route 172.16.0.0 255.255.255.0 10.0.0.2" -->
+              <TextBlock Text="Add a static route" Classes="Label" />
+              <TextBox Text="{Binding RouteNetworkInput, Mode=TwoWay}" PlaceholderText="Destination network, e.g. 172.16.0.0" MaxLength="15"
+                       Classes.Error="{Binding RouteError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+              <TextBox Text="{Binding RouteMaskInput, Mode=TwoWay}" PlaceholderText="Mask, e.g. 255.255.255.0 or /24" MaxLength="15" />
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox Grid.Column="0" Text="{Binding RouteNextHopInput, Mode=TwoWay}" PlaceholderText="Next hop, e.g. 10.0.0.2" MaxLength="15" />
+                <Button Grid.Column="1" Content="Add route" Classes="Primary" Command="{Binding AddStaticRouteCommand}"
+                        ToolTip.Tip="Packets for this network go to the next hop (the next router)" />
+              </Grid>
+
+              <!-- Why it was refused - the red box, visible only while RouteError has text -->
+              <Border Classes="Notification Error"
+                      IsVisible="{Binding RouteError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock Text="{Binding RouteError}" Classes="Body" TextWrapping="Wrap" />
+              </Border>
+
+              <TextBlock Text="C = a network on one of the router's ports (it appears by itself). S = a static route you added. 0.0.0.0/0 = the default route (everything else)."
+                         Classes="Caption" TextWrapping="Wrap" />
+
+            </StackPanel>
+          </Border>
+
           <!-- ===== Section: PING (step 20) - "are you there?" to an IP address, 4 attempts, like the Windows ping =====
                IsVisible = HasPing: shown only for a device that sends IP packets (PC, laptop, server, router) - not for a switch -->
           <TextBlock Text="PING" Classes="Label" IsVisible="{Binding HasPing}" />

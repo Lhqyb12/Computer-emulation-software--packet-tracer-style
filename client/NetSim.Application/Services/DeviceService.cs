@@ -6,6 +6,8 @@ using NetSim.Application.State;      // brings in IApplicationState - the open n
 using NetSim.Core.Common.Exceptions; // brings in DomainException - the error Core throws when a rule is broken (step 10)
 using NetSim.Core.Devices;           // brings in NetworkDevice, DeviceType, NetworkDeviceFactory, DeviceTypeRegistry
 using NetSim.Core.Networking;        // brings in NetworkInterface, IPv4Address, SubnetMask, Ipv4InterfaceConfiguration (step 10)
+using NetSim.Core.Routing;           // brings in RouteEntry and StaticRoute - a router's routing table (step 21)
+using System.Collections.Generic;    // brings in IReadOnlyList (step 21)
 using NetSim.Core.Topology;          // brings in Network - all the devices and cables of the project
 
 namespace NetSim.Application.Services;   // the "address" of this file: the Services part of the Application layer
@@ -339,6 +341,94 @@ public sealed class DeviceService : IDeviceService
         }
 
         // The setting is saved with the project - so the project now has a change that was not saved
+        _applicationState.MarkCurrentProjectDirty();
+        return OperationResult.Success();
+    }
+
+    // ----- A router's routing table (step 21) -----
+
+    // Purpose:       Gives every line of a router's routing table (see IDeviceService).
+    // Precondition:  receives router (not null). On the UI thread.
+    // Postcondition: returns the lines, sorted by network.
+    public IReadOnlyList<RouteEntry> GetRoutingTable(Router router)
+    {
+        ArgumentNullException.ThrowIfNull(router);   // null is not allowed
+        return router.Routing.GetEntries(router.Interfaces);
+    }
+
+    // Purpose:       Adds a static route to a router (see IDeviceService).
+    // Precondition:  receives router - a router of the open network; network, mask, nextHop.
+    // Postcondition: returns success (the project is marked "unsaved") or failure + why - then nothing changed.
+    public OperationResult AddStaticRoute(Router router, IPv4Address network, SubnetMask mask, IPv4Address nextHop)
+    {
+        ArgumentNullException.ThrowIfNull(router);   // null is not allowed
+
+        // Is a project open, and is this router in its network?
+        var failure = CheckDeviceInOpenNetwork(router, out _);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        // "try" = Core refuses a bad route with a DomainException (and the reason) - turn it into a failure answer
+        try
+        {
+            router.AddStaticRoute(StaticRoute.Create(network, mask, nextHop));
+        }
+        catch (DomainException ex)
+        {
+            return OperationResult.Failure(OperationErrorType.ValidationError, ex.Message);
+        }
+
+        // The routes are saved with the project - so the project now has a change that was not saved
+        _applicationState.MarkCurrentProjectDirty();
+        return OperationResult.Success();
+    }
+
+    // Purpose:       Removes a static route from a router (see IDeviceService).
+    // Precondition:  receives router - a router of the open network; route.
+    // Postcondition: returns success (the project is marked "unsaved") or failure + why.
+    public OperationResult RemoveStaticRoute(Router router, StaticRoute route)
+    {
+        ArgumentNullException.ThrowIfNull(router);   // null is not allowed
+        ArgumentNullException.ThrowIfNull(route);
+
+        var failure = CheckDeviceInOpenNetwork(router, out _);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        // Not in the table (e.g. removed already) - nothing to do
+        if (!router.RemoveStaticRoute(route))
+        {
+            return OperationResult.Failure(OperationErrorType.NotFound, $"The route {route} is not in the table.");
+        }
+
+        _applicationState.MarkCurrentProjectDirty();
+        return OperationResult.Success();
+    }
+
+    // Purpose:       Turns a router's IP routing on or off (see IDeviceService).
+    // Precondition:  receives router - a router of the open network; enabled.
+    // Postcondition: returns success (the project is marked "unsaved" when the state changed) or failure + why.
+    public OperationResult SetRouterIpRouting(Router router, bool enabled)
+    {
+        ArgumentNullException.ThrowIfNull(router);   // null is not allowed
+
+        var failure = CheckDeviceInOpenNetwork(router, out _);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        // The same state as now - nothing changed, so nothing to save
+        if (router.IpRoutingEnabled == enabled)
+        {
+            return OperationResult.Success();
+        }
+
+        router.SetIpRouting(enabled);
         _applicationState.MarkCurrentProjectDirty();
         return OperationResult.Success();
     }

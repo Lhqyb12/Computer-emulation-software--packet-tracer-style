@@ -32,7 +32,10 @@
            ToggleButton = a button that stays "pressed" - IsChecked shows which tool / option is on.
            Mode=OneWay = the button only SHOWS the value; clicking runs the command, which changes the value -->
       <Border Classes="Toolbar" DockPanel.Dock="Top">
-        <StackPanel Orientation="Horizontal" Spacing="4">
+        <!-- Step 20: a DockPanel, so the simulation status line (the last child) gets ALL the width the buttons leave -
+             a long message is cut with "..." and shown in full in a tooltip, instead of disappearing past the edge -->
+        <DockPanel>
+        <StackPanel Orientation="Horizontal" Spacing="4" DockPanel.Dock="Left">
 
           <!-- The three tools: Select (step 4), Pan (step 5), Connect (step 6) -->
           <ToggleButton Classes="ToolbarButton" IsChecked="{Binding Canvas.IsSelectToolActive, Mode=OneWay}"
@@ -126,10 +129,14 @@
               <PathIcon Data="{StaticResource Icon.Play}" Classes="SM" IsVisible="{Binding !IsSimulationRunning}" />
             </Panel>
           </ToggleButton>
-
-          <!-- Step 17: what the simulation did last, e.g. "PC2 received: Test message from PC1" -->
-          <TextBlock Text="{Binding SimulationStatusText}" Classes="Caption" VerticalAlignment="Center" Margin="8,0,0,0" />
         </StackPanel>
+
+        <!-- Step 17: what the simulation did last, e.g. "PC2 received: Test message from PC1".
+             Step 20: it fills the rest of the toolbar; too long -> cut with "..." (TextTrimming), the whole line in the
+             tooltip (hover over it) -->
+        <TextBlock Text="{Binding SimulationStatusText}" Classes="Caption" VerticalAlignment="Center" Margin="8,0,0,0"
+                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding SimulationStatusText}" />
+        </DockPanel>
       </Border>
 
       <!-- The Device Library, stuck to the left edge. DataContext = it reads from the DeviceLibrary view model -->

@@ -32,6 +32,7 @@ public sealed class PingSession
     private readonly ushort _identifier;         // which ping this is - the answers carry the same number
     private readonly int _count;                 // how many attempts
     private readonly TimeSpan _timeout;          // how long one attempt waits
+    private readonly int? _ttl;                  // step 21: the TTL the questions start with, or null for the device's own
     private readonly List<string> _lines = [];   // what was written so far
     private readonly List<TimeSpan> _roundTrips = [];   // the round-trip time of every answer - for the summary
 
@@ -43,9 +44,12 @@ public sealed class PingSession
     // Purpose:       Builds a ping (nothing is sent yet - see Start).
     // Precondition:  receives device - the device that pings; ip - its IP code; target - the address to ping;
     //                identifier - a number that tells this ping apart from others; count - how many attempts (1 to 100);
-    //                timeout - how long an attempt waits (above 0), or null for DefaultTimeout.
+    //                timeout - how long an attempt waits (above 0), or null for DefaultTimeout; ttl - step 21: the TTL the
+    //                questions start with (1 to 255), or null for the device's own (128 / 255) - a small one shows where a
+    //                packet dies ("TTL expired in transit"); the ping command of step 36 will offer it.
     // Postcondition: returns nothing (a constructor). Throws ArgumentOutOfRangeException for a bad count or timeout.
-    public PingSession(NetworkDevice device, IpHandler ip, IPv4Address target, ushort identifier, int count = DefaultCount, TimeSpan? timeout = null)
+    public PingSession(NetworkDevice device, IpHandler ip, IPv4Address target, ushort identifier, int count = DefaultCount,
+        TimeSpan? timeout = null, int? ttl = null)
     {
         ArgumentNullException.ThrowIfNull(device);   // null is not allowed
         ArgumentNullException.ThrowIfNull(ip);
@@ -58,6 +62,11 @@ public sealed class PingSession
         _identifier = identifier;
         _count = count;
         _timeout = timeout ?? DefaultTimeout;   // "??" = the default when none was given
+        _ttl = ttl;
+
+        // A TTL must fit the packet's field ("is { } t" = a TTL was given - keep it in "t")
+        if (ttl is { } t && (t < 1 || t > Ipv4Packet.MaxTtl))
+            throw new ArgumentOutOfRangeException(nameof(ttl), $"The ping TTL must be from 1 to {Ipv4Packet.MaxTtl}.");
 
         if (_timeout <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(timeout), "The ping timeout must be above 0.");
@@ -114,6 +123,7 @@ public sealed class PingSession
         _sender = sender;
         _lines.Add($"Pinging {Target}:");
         _ip.EchoReplyReceived += OnEchoReply;   // listen for the answers
+        _ip.IcmpErrorReceived += OnIcmpError;   // step 21: and for "a router could not pass it on"
         SendNext(now);
     }
 
@@ -168,7 +178,7 @@ public sealed class PingSession
 
         try
         {
-            _ip.Send(Device.Interfaces, Target, IcmpEchoMessage.CreateRequest(_identifier, sequence), now, _sender!);
+            _ip.Send(Device.Interfaces, Target, IcmpEchoMessage.CreateRequest(_identifier, sequence), now, _sender!, ttl: _ttl);
             _waitingSequence = sequence;
             _waitingSince = now;
         }
@@ -200,6 +210,27 @@ public sealed class PingSession
         AfterAttempt();
     }
 
+    // Purpose:       Step 21 - an ICMP error reached the device: a router could not pass one of its letters on. Was it
+    //                about the attempt this ping is waiting for?
+    // Precondition:  receives sender (the IP code, not used); e - the error's details. On the thread that owns the network.
+    // Postcondition: returns nothing. An error about the waited-for attempt was written like Windows ("Reply from
+    //                10.0.0.1: Destination net unreachable." / "...: TTL expired in transit.") and the attempt counts as
+    //                LOST (Windows counts it as "received", which makes a failed ping look fine - we do not); any other
+    //                error was ignored.
+    private void OnIcmpError(object? sender, IcmpErrorEventArgs e)
+    {
+        // The failed letter is inside the error - was it OUR echo request, the attempt that waits now, to our target?
+        if (IsFinished || _waitingSince is null ||
+            e.Message.OriginalPacket.Payload is not IcmpEchoMessage echo ||
+            echo.Identifier != _identifier || echo.SequenceNumber != _waitingSequence ||
+            e.Message.OriginalPacket.Destination != Target)
+            return;
+
+        _lines.Add($"Reply from {e.Source}: {e.Message.PingText}");
+        _waitingSince = null;
+        AfterAttempt();
+    }
+
     // Purpose:       After an attempt ended (answered, timed out, or could not be sent): the next one, or the end.
     // Precondition:  receives nothing.
     // Postcondition: returns nothing - the next attempt is due at the next tick, or the summary was written.
@@ -220,6 +251,7 @@ public sealed class PingSession
         _waitingSince = null;
         _nextIsDue = false;
         _ip.EchoReplyReceived -= OnEchoReply;   // no more answers are needed
+        _ip.IcmpErrorReceived -= OnIcmpError;   // step 21
 
         var lost = Sent - Received;
         var lossPercent = Sent == 0 ? 0 : lost * 100 / Sent;   // whole percent, like Windows

@@ -51,6 +51,12 @@ public sealed class Ipv4Packet : FramePayload
     public IpPayload Payload { get; }
 
     // The official EtherType of IPv4 (0x0800) - written in the frame, so a device knows an IP packet is inside
+    // Purpose:       Step 21 - the same packet with another TTL (a router takes 1 off before passing it on). The packet
+    //                itself never changes - a NEW one is made.
+    // Precondition:  receives ttl - the new TTL (1 to 255).
+    // Postcondition: returns the new packet (same addresses and content). Throws DomainException when ttl is out of range.
+    public Ipv4Packet WithTtl(int ttl) => new(Source, Destination, ttl, Payload);
+
     public override EtherType EtherType => EtherType.IPv4;
 
     // The name of what is inside, e.g. "ICMP" - more useful in a list of frames than just "IPv4"

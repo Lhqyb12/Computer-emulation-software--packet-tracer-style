@@ -309,21 +309,26 @@ public sealed class SimulationEngine : IDisposable, IFrameSender
 
         // 🧩 POLYMORPHISM: the engine does not ask what kind of device this is - each kind decides for itself.
         // It gets a context that remembers how many devices the frame has passed (one more now), and the time
-        target.Device.ReceiveFrame(target, travel.Frame, new DeliveryContext(this, travel.Hops + 1, now));
+        target.Device.ReceiveFrame(target, travel.Frame, new DeliveryContext(this, travel.Frame, travel.Hops + 1, now));
     }
 
     // What a device receives as its IFrameContext: its decisions come back to the engine, with the frame's hop count.
-    // "private sealed class ... (SimulationEngine engine, int hops, TimeSpan now)" = a small class with a "primary
-    // constructor" - the values in the brackets are kept for its methods
-    private sealed class DeliveryContext(SimulationEngine engine, int hops, TimeSpan now) : IFrameContext
+    // "private sealed class ... (SimulationEngine engine, EthernetFrame delivered, int hops, TimeSpan now)" = a small class
+    // with a "primary constructor" - the values in the brackets are kept for its methods. "delivered" (step 21) = the
+    // frame that arrived - so Send can tell "passing THIS frame on" from "sending a NEW frame"
+    private sealed class DeliveryContext(SimulationEngine engine, EthernetFrame delivered, int hops, TimeSpan now) : IFrameContext
     {
         // Step 18: the simulation time of the tick the frame arrived in (see IFrameContext)
         public TimeSpan Now => now;
 
-        // Purpose:       The device sends the frame on (see IFrameContext).
+        // Purpose:       The device sends a frame out of one of its ports (see IFrameContext).
         // Precondition:  receives outPort; frame.
-        // Postcondition: returns nothing - the engine puts it on the next cable, with the hop count.
-        public void Send(NetworkInterface outPort, EthernetFrame frame) => engine.SendCore(outPort, frame, hops);
+        // Postcondition: returns nothing - the engine puts it on the next cable. Passing the SAME frame on (a switch) keeps
+        //                its hop count - that is how a switch loop is caught; a NEW frame (an answer, or a router's new
+        //                envelope - step 21) starts again from 0: a loop of routers is stopped by the packet's TTL instead.
+        //                "ReferenceEquals" = is it the very same object
+        public void Send(NetworkInterface outPort, EthernetFrame frame) =>
+            engine.SendCore(outPort, frame, ReferenceEquals(frame, delivered) ? hops : 0);
 
         // Purpose:       The device took the frame (see IFrameContext).
         // Precondition:  receives inPort; frame.

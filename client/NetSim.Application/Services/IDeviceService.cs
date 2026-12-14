@@ -3,6 +3,8 @@ using NetSim.Application.Canvas;   // brings in CanvasPoint - a place on the can
 using NetSim.Application.Common;   // brings in OperationResult - a "success / failure + why" answer
 using NetSim.Core.Devices;         // brings in NetworkDevice (a device) and DeviceType (its kind)
 using NetSim.Core.Networking;      // brings in NetworkInterface (a port), IPv4Address and SubnetMask - step 10
+using NetSim.Core.Routing;         // brings in RouteEntry and StaticRoute - a router's routing table (step 21)
+using System.Collections.Generic;  // brings in IReadOnlyList (step 21)
 
 namespace NetSim.Application.Services;   // the "address" of this file: the Services part of the Application layer
 
@@ -96,4 +98,32 @@ public interface IDeviceService
     //                marked "unsaved"), or failure + why (InvalidState: no project; NotFound: the switch is not in the
     //                open network; ValidationError: 0 seconds or less) - then nothing changed.
     OperationResult SetSwitchMacAgingTime(Switch networkSwitch, int seconds);
+
+    // ----- A router's routing table (step 21) -----
+
+    // Purpose:       Gives every line of a router's routing table: its connected networks (C) and its static routes (S).
+    // Precondition:  receives router - a router (not null).
+    // Postcondition: returns the lines, sorted by network; an inactive static route has no port.
+    IReadOnlyList<RouteEntry> GetRoutingTable(Router router);
+
+    // Purpose:       Adds a static route to a router: "letters for this network go to that next hop".
+    // Precondition:  receives router - a router of the open network; network, mask - the destination network;
+    //                nextHop - the IP address of the next router.
+    // Postcondition: returns an OperationResult: success (the route is in the table, the project is marked "unsaved"),
+    //                or failure + why (InvalidState: no project; NotFound: the router is not in the open network;
+    //                ValidationError: not a network address for that mask, a bad next hop, the next hop is the router's
+    //                own address, the same route is there already, or the table is full) - then nothing changed.
+    OperationResult AddStaticRoute(Router router, IPv4Address network, SubnetMask mask, IPv4Address nextHop);
+
+    // Purpose:       Removes a static route from a router.
+    // Precondition:  receives router - a router of the open network; route - one of its static routes.
+    // Postcondition: returns an OperationResult: success (the route is gone, the project is marked "unsaved"), or
+    //                failure + why (InvalidState / NotFound as above; NotFound: the route is not in the table).
+    OperationResult RemoveStaticRoute(Router router, StaticRoute route);
+
+    // Purpose:       Turns a router's "IP routing" on or off (off = it does not pass packets between networks).
+    // Precondition:  receives router - a router of the open network; enabled - the new state.
+    // Postcondition: returns an OperationResult: success (the project is marked "unsaved" when the state changed), or
+    //                failure + why (InvalidState / NotFound as above).
+    OperationResult SetRouterIpRouting(Router router, bool enabled);
 }

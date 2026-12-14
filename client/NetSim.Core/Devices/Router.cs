@@ -1,11 +1,11 @@
 using NetSim.Core.Common;       // EntityId
 using NetSim.Core.Networking;   // NetworkInterface (step 17)
+using NetSim.Core.Routing;      // RoutingTable, StaticRoute (step 21)
 using NetSim.Core.Simulation;   // EthernetFrame, IFrameContext (step 17)
 
 namespace NetSim.Core.Devices;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
 
-// A router - connects different networks and passes packets between them.
-// Its routing table is added later (Part 4, routing).
+// A router - connects different networks and passes packets between them (step 21: by its routing table).
 // ": NetworkDevice" = it is a network device (not an end device - it passes traffic between others);
 // "IIpDevice" = it sends and receives IP packets (step 20) - and so it also finds MAC addresses with ARP (step 19)
 public class Router : NetworkDevice, IIpDevice
@@ -13,9 +13,14 @@ public class Router : NetworkDevice, IIpDevice
     // Step 20: the TTL every IP packet of a router starts with - 255, like a Cisco router
     public const int DefaultTtl = 255;
 
+    // Step 21: the router's routing table - its connected networks (worked out from its ports) and the static routes the
+    // user added (saved with the project)
+    public RoutingTable Routing { get; } = new();
+
     // Step 20: the router's IP code - the SAME class the end devices use (🧩 composition) - and, inside it, its ARP code.
-    // A router answers pings to the address of each of its ports: it is the default gateway the PCs check with ping
-    public IpHandler Ip { get; } = new(DefaultTtl);
+    // A router answers pings to the address of each of its ports: it is the default gateway the PCs check with ping.
+    // Step 21: it is built with the routing table as its rule for "where does it go first?" (see BuildIp)
+    public IpHandler Ip { get; }
 
     // Step 19: the router's ARP code and ARP table - the one inside its IP code. A router answers ARP questions about the
     // address of each of its ports: it is the default gateway the PCs ask about
@@ -27,6 +32,7 @@ public class Router : NetworkDevice, IIpDevice
     public Router(string name)
         : base(name, DeviceType.Router)
     {
+        Ip = BuildIp();   // step 21
     }
 
     // Purpose: Builds a Router with a saved id - only for loading a saved network.
@@ -35,8 +41,15 @@ public class Router : NetworkDevice, IIpDevice
     internal Router(EntityId id, string name)
         : base(id, name, DeviceType.Router)
     {
+        Ip = BuildIp();   // step 21
     }
 
+    // Purpose:       Step 21 - builds the router's IP code, with the routing table as its "where first?" rule. (A property
+    //                can't be built from another property of the same object before the constructor runs, so both
+    //                constructors call this.)
+    // Precondition:  receives nothing. Routing is already built.
+    // Postcondition: returns the IP code: TTL 255, routing by the table.
+    private IpHandler BuildIp() => new(DefaultTtl, Routing);
 
     // Purpose:       Says what a router does in a network (step 12 - its own answer to NetworkDevice's abstract question).
     // Precondition:  receives nothing.
@@ -54,11 +67,12 @@ public class Router : NetworkDevice, IIpDevice
     //                - an ARP message -> the ARP code (step 19 - it answers a question about this port's address and
     //                  ignores the rest); then letters that waited for that answer go out (step 20);
     //                - an IP packet for one of the router's own addresses -> the IP code (step 20 - it answers a ping);
-    //                  a packet for another network is dropped for now - routing comes in step 21;
+    //                - an IP packet for another address -> passed on by the routing table (step 21) - or dropped while
+    //                  IP routing is turned off;
     //                - anything else is taken.
     // Unlike a switch, a router NEVER floods a frame to its other ports - and it does not pass on broadcasts at all: that
-    // is exactly what separates two networks (so an ARP question never leaves its own network). In step 21 it will send
-    // packets for another network on - in a NEW frame, with new MAC addresses, and 1 off the TTL
+    // is exactly what separates two networks (so an ARP question never leaves its own network). A packet it passes on
+    // goes in a NEW frame, with new MAC addresses, and 1 off the TTL
     protected internal override void ReceiveFrame(NetworkInterface inPort, EthernetFrame frame, IFrameContext context)
     {
         // For another device -> not the router's business
@@ -78,11 +92,16 @@ public class Router : NetworkDevice, IIpDevice
         }
 
         // Step 20: an IP packet inside? For one of the router's own addresses -> the IP code (e.g. it answers a ping).
-        // For another network -> it can't route yet ("false")
+        // Step 21: for another address ("false") -> route it - unless IP routing is turned off ("no ip routing")
         if (frame.Payload is Ipv4Packet packet)
         {
-            if (!Ip.Receive(inPort, frame, packet, context))
-                context.Drop(inPort, frame, $"the IP packet is for {packet.Destination} in another network - routing between networks comes in step 21");
+            if (Ip.Receive(inPort, frame, packet, context))
+                return;
+
+            if (IpRoutingEnabled)
+                Ip.Forward(inPort, frame, packet, context);
+            else
+                context.Drop(inPort, frame, "IP routing is turned off on this router - it does not pass packets on");
             return;
         }
 
@@ -90,14 +109,28 @@ public class Router : NetworkDevice, IIpDevice
         context.Accept(inPort, frame);
     }
 
+    // ----- Static routes (step 21) -----
+
+    // Purpose:       Adds a static route to the routing table.
+    // Precondition:  receives route - a checked route (StaticRoute.Create).
+    // Postcondition: returns nothing - the route is in the table. Throws DomainException, with a clear reason, when it
+    //                is already there, the table is full, or the next hop is one of this router's own addresses.
+    public void AddStaticRoute(StaticRoute route) => Routing.AddStatic(route, Interfaces);
+
+    // Purpose:       Removes a static route from the routing table.
+    // Precondition:  receives route.
+    // Postcondition: returns true when it was there (and is gone now).
+    public bool RemoveStaticRoute(StaticRoute route) => Routing.RemoveStatic(route);
+
     // ----- The router's own settings (step 13) -----
 
-    // The name this setting has inside the saved settings "bag". "const" = a fixed text; "private" = only this class uses it
+    // The names these settings have inside the saved settings "bag". "const" = a fixed text; "private" = only this class uses it
     private const string IpRoutingKey = "IpRouting";
+    private const string StaticRoutesKey = "StaticRoutes";   // step 21
 
     // true = the router passes packets between networks (the normal state). On a real Cisco router the command
-    // "no ip routing" turns it off; we use it in routing (step 21) and in the command line (Part 5).
-    // "private set" = everyone can read it, only this class changes it (through SetIpRouting)
+    // "no ip routing" turns it off. Step 21: while it is off, the router does not pass packets on (it still answers
+    // pings to its own addresses). "private set" = everyone can read it, only this class changes it (through SetIpRouting)
     public bool IpRoutingEnabled { get; private set; } = true;
 
     // Purpose:       Turns routing between networks on or off.
@@ -107,18 +140,21 @@ public class Router : NetworkDevice, IIpDevice
 
     // Purpose:       Writes the router's own settings into the save (step 13 - its own answer to NetworkDevice's virtual method).
     // Precondition:  receives settings - the device's settings "bag" in the save, not null.
-    // Postcondition: returns nothing. The bag now has "IpRouting" = "true" or "false".
+    // Postcondition: returns nothing. The bag now has "IpRouting" = "true" or "false", and (step 21) "StaticRoutes" =
+    //                the static routes as one text, e.g. "172.16.0.0/24>10.0.0.2".
     // "override" = replaces NetworkDevice's empty version
     protected internal override void SaveSettings(IDictionary<string, string> settings)
     {
         // "? :" = if routing is on write "true", otherwise "false"
         settings[IpRoutingKey] = IpRoutingEnabled ? "true" : "false";
+        settings[StaticRoutesKey] = Routing.ToSettingsText();   // step 21
     }
 
     // Purpose:       Reads the router's own settings back from the save (step 13).
     // Precondition:  receives settings - the device's settings "bag" from the save, not null (may be empty).
     // Postcondition: returns nothing. IpRoutingEnabled has the saved value; when it is missing or not "true"/"false",
-    //                it keeps its default (true).
+    //                it keeps its default (true). Step 21: the static routes are the saved ones (none when missing; a
+    //                damaged route is skipped).
     protected internal override void LoadSettings(IReadOnlyDictionary<string, string> settings)
     {
         // "TryGetValue" = is the setting in the bag? If yes, its text goes into "text".
@@ -128,5 +164,9 @@ public class Router : NetworkDevice, IIpDevice
         {
             IpRoutingEnabled = enabled;   // take the saved value
         }
+
+        // Step 21: the static routes ("?" = null when the bag has none - then the table has none)
+        settings.TryGetValue(StaticRoutesKey, out var routes);
+        Routing.LoadSettingsText(routes);
     }
 }

@@ -33,6 +33,17 @@ public readonly record struct SubnetMask
     // The mask written as an address (the same 32 bits), so it can be shown as text like 255.255.255.0
     public IPv4Address AsAddress => new(_value);
 
+    // Purpose:       Step 21 - the NETWORK part of an address under this mask: the address AND the mask ("&" = bitwise
+    //                AND - the bits the mask keeps stay, the others become 0).
+    // Precondition:  receives address.
+    // Postcondition: returns the network address, e.g. 192.168.1.20 under 255.255.255.0 -> 192.168.1.0.
+    public IPv4Address NetworkOf(IPv4Address address) => new(address.Value & _value);
+
+    // Purpose:       Step 21 - are two addresses in the same network under this mask?
+    // Precondition:  receives a, b - the two addresses.
+    // Postcondition: returns true when both have the same network part.
+    public bool SameNetwork(IPv4Address a, IPv4Address b) => NetworkOf(a) == NetworkOf(b);
+
     // Purpose:       Builds a mask from its prefix length, e.g. 24 -> 255.255.255.0.
     // Precondition:  receives prefixLength - how many 1-bits the mask starts with (must be 0 to 32).
     // Postcondition: returns the mask. Throws DomainException when prefixLength is outside 0-32.
