@@ -1,0 +1,69 @@
+<!-- Step 22.3: ONE floating settings window above the canvas - the frame around a device's Device Properties panel.
+     Its DataContext is DeviceWindowViewModel (place, size, which window is in front) - every {Binding X} below reads X there.
+     What it adds around the panel: a title bar with the device's name and kind (grab it to MOVE the window), a close (X)
+     button, a handle in the bottom-right corner (grab it to RESIZE the window), a border and a shadow (so it looks like
+     it floats above the canvas). Everything inside is the same DevicePropertiesView as before.
+     The moving and resizing are done in the code half (DeviceWindowView.axaml.cs) - they need the mouse.
+     Width / Height = the window's size, read from the view model (they change while the corner is dragged) -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:NetSim.UI.ViewModels"
+             xmlns:views="using:NetSim.UI.Views"
+             x:Class="NetSim.UI.Views.DeviceWindowView"
+             x:DataType="vm:DeviceWindowViewModel"
+             Width="{Binding Width}" Height="{Binding Height}">
+
+  <!-- The window's frame: the panel background, a strong border, rounded corners and a shadow under it.
+       ClipToBounds = nothing inside is drawn past the rounded corners -->
+  <Border Background="{DynamicResource Brush.Bg.Panel}" BorderBrush="{DynamicResource Brush.Border.Strong}"
+          BorderThickness="1" CornerRadius="{DynamicResource Radius.MD}" BoxShadow="{DynamicResource Shadow.MD}"
+          ClipToBounds="True">
+
+    <!-- Two rows: the title bar ("Auto" = as tall as it needs), and the panel ("*" = all the rest) -->
+    <Grid RowDefinitions="Auto,*">
+
+      <!-- ===== The title bar - grab it to move the window =====
+           x:Name = the code half finds it by this name (it listens to the mouse on it).
+           Cursor="SizeAll" = the four-arrow mouse pointer, which says "you can move this" -->
+      <Border x:Name="TitleBar" Grid.Row="0" Background="{DynamicResource Brush.Surface.Elevated}"
+              BorderBrush="{DynamicResource Brush.Border.Default}" BorderThickness="0,0,0,1"
+              Padding="14,10,8,10" Cursor="SizeAll">
+        <!-- Two columns: the name and kind ("*" = all the room that is left), the X button ("Auto" = its own width) -->
+        <Grid ColumnDefinitions="*,Auto">
+          <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+            <!-- The device's name. Properties.X = X of the panel inside this window.
+                 TextTrimming = a long name is cut with "..." instead of pushing the X button away -->
+            <TextBlock Text="{Binding Properties.DeviceName}" Classes="H2" TextTrimming="CharacterEllipsis" />
+            <!-- The device's kind under it, e.g. "Router" -->
+            <TextBlock Text="{Binding Properties.DeviceTypeText}" Classes="BodySecondary" />
+          </StackPanel>
+          <!-- The X button: runs the panel's CloseCommand - the panel closes, and the workspace takes the window away.
+               Cursor="Hand" = a normal "click me" pointer here, not the four arrows of the title bar -->
+          <Button Grid.Column="1" Classes="Icon" VerticalAlignment="Top" Cursor="Hand"
+                  Command="{Binding Properties.CloseCommand}" ToolTip.Tip="Close">
+            <PathIcon Data="{StaticResource Icon.Close}" Classes="SM" />
+          </Button>
+        </Grid>
+      </Border>
+
+      <!-- ===== The panel itself (step 9) - the same view as before, now inside the window.
+           DataContext = the panel's own view model, so every binding inside it works exactly as it did ===== -->
+      <views:DevicePropertiesView Grid.Row="1" DataContext="{Binding Properties}" />
+
+      <!-- ===== The resize handle in the bottom-right corner - grab it to change the window's size =====
+           It sits in the same cell as the panel, on top of it (it comes later), stuck to the bottom-right corner.
+           Background="Transparent" = invisible, but it still catches the mouse (null would let the mouse through).
+           Cursor="BottomRightCorner" = the diagonal arrows pointer, which says "you can resize this" -->
+      <Border x:Name="ResizeGrip" Grid.Row="1" Width="18" Height="18" Background="Transparent"
+              HorizontalAlignment="Right" VerticalAlignment="Bottom" Cursor="BottomRightCorner"
+              ToolTip.Tip="Drag to resize">
+        <!-- Three short diagonal lines, like the corner of a Windows window. Data = the lines as drawing commands
+             (M = move to a point, L = draw a line to a point); Stroke = their color -->
+        <Path Data="M 15,5 L 5,15 M 15,9 L 9,15 M 15,13 L 13,15" Stroke="{DynamicResource Brush.Text.Secondary}"
+              StrokeThickness="1" />
+      </Border>
+
+    </Grid>
+  </Border>
+
+</UserControl>

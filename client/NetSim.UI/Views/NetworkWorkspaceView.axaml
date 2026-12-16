@@ -142,14 +142,8 @@
       <!-- The Device Library, stuck to the left edge. DataContext = it reads from the DeviceLibrary view model -->
       <views:DeviceLibraryView DockPanel.Dock="Left" DataContext="{Binding DeviceLibrary}" />
 
-      <!-- Step 9: the Device Properties panel, stuck to the RIGHT edge.
-           DataContext = it reads from the DeviceProperties view model of this screen.
-           IsVisible = it is shown only while that panel is open (after a double-click on a device); when it is closed the
-           canvas takes its room. It comes BEFORE the canvas on purpose: in a DockPanel the side panels must be listed first,
-           and the LAST child (the canvas) fills whatever room is left -->
-      <views:DevicePropertiesView DockPanel.Dock="Right" DataContext="{Binding DeviceProperties}"
-                                  IsVisible="{Binding IsOpen}" />
-
+      <!-- Step 22.3: the Device Properties panel is no longer stuck to the right edge here (step 9) - it opens in floating
+           windows above the canvas (see "the floating device windows" below), so the canvas always gets all the width -->
 
       <!-- The middle area: the Network Canvas, with a few things floating above it.
            Panel = all the children sit in the same place, one above the other (the last is on top) -->
@@ -168,6 +162,39 @@
                                        ConnectionBrush="{DynamicResource Brush.Canvas.Connection}"
                                        LinkUpBrush="{DynamicResource Brush.Success}"
                                        LinkDownBrush="{DynamicResource Brush.Error}" />
+
+        <!-- ===== Step 22.3: the floating device windows, one per device opened with a double-click =====
+             ItemsSource = the open windows (DeviceWindows); each one is drawn with DeviceWindowView.
+             ItemsPanel = a Canvas, so every window sits at its OWN place (Canvas.Left / Canvas.Top) instead of one under
+             the other. The Canvas has no background, so the mouse goes "through" it to the network canvas below - only
+             the windows themselves catch clicks (the same trick as the port list below).
+             It comes right after the canvas, so the port list, the hints and the errors below are still drawn on top -->
+        <ItemsControl ItemsSource="{Binding DeviceWindows}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <Canvas />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+
+          <!-- Every window is wrapped by the list in a ContentPresenter (its "container") - and the Canvas places the
+               CONTAINER, not the window inside it. So the place and the order are set on the container:
+               Canvas.Left / Canvas.Top = where the window is; ZIndex = which window is drawn on top (the higher, the
+               closer to the front). x:DataType = each container's DataContext is one DeviceWindowViewModel -->
+          <ItemsControl.ItemContainerTheme>
+            <ControlTheme TargetType="ContentPresenter" x:DataType="vm:DeviceWindowViewModel">
+              <Setter Property="Canvas.Left" Value="{Binding Left}" />
+              <Setter Property="Canvas.Top" Value="{Binding Top}" />
+              <Setter Property="ZIndex" Value="{Binding ZIndex}" />
+            </ControlTheme>
+          </ItemsControl.ItemContainerTheme>
+
+          <!-- How ONE window looks: the frame with the title bar, the panel inside, and the resize corner -->
+          <ItemsControl.ItemTemplate>
+            <DataTemplate DataType="vm:DeviceWindowViewModel">
+              <views:DeviceWindowView />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
 
         <!-- Step 7: the "choose a port" list, opened under the clicked device.
              A Canvas panel lets us put it at an exact spot: Canvas.Left / Canvas.Top come from the view model

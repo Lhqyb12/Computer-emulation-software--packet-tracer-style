@@ -1,4 +1,5 @@
-using Microsoft.Extensions.DependencyInjection;   // IServiceCollection, AddScoped, AddTransient
+using System;                                      // Func<T> - a "recipe" that builds a new object each time it is called (step 22.3)
+using Microsoft.Extensions.DependencyInjection;   // IServiceCollection, AddScoped, AddTransient, GetRequiredService
 using NetSim.UI.Dialogs;                          // IDialogHost, DialogHost, IDialogService, DialogService
 using NetSim.UI.Navigation;                       // INavigationService, NavigationService
 using NetSim.UI.ViewModels;                       // the screens
@@ -35,6 +36,13 @@ public static class UIServiceCollectionExtensions
         services.AddTransient<DeviceLibraryViewModel>();   // the Device Library panel (inside the workspace)
         services.AddTransient<NetworkCanvasViewModel>();   // the Network Canvas (inside the workspace) - step 3
         services.AddTransient<DevicePropertiesViewModel>();   // the Device Properties panel (inside the workspace) - step 9
+
+        // Step 22.3: every floating device window needs a NEW panel of its own, made at the moment it opens - not one
+        // panel made together with the workspace. So the workspace gets a "recipe" (a Func) instead of a panel: calling it
+        // asks the container for a fresh DevicePropertiesViewModel. "provider" = the container of this sign-in (the
+        // scope), so the new panel gets the same states and services as everything else in the workspace
+        services.AddTransient<Func<DevicePropertiesViewModel>>(
+            provider => () => provider.GetRequiredService<DevicePropertiesViewModel>());
         services.AddTransient<NetworkWorkspaceViewModel>();   // the Network Workspace screen
 
 

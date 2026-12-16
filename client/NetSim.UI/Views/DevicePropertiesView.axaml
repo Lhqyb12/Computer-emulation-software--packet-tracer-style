@@ -1,4 +1,5 @@
-<!-- The Device Properties panel (step 9): opens on the right of the Network screen on a double-click on a device.
+<!-- The Device Properties panel (step 9): opens on a double-click on a device - since step 22.3 inside a floating window
+     (DeviceWindowView) above the canvas, until then stuck to the right of the Network screen.
      Its DataContext is DevicePropertiesViewModel - every {Binding X} below reads / writes X in that view model.
      Taken from the reference project's DevicePropertiesView, cut down to steps 9-10 and given a title row with a close (X) button.
      xmlns = the "address books" this file uses: the first is Avalonia's own controls, "x" is XAML's own words,
@@ -10,34 +11,21 @@
              x:Class="NetSim.UI.Views.DevicePropertiesView"
              x:DataType="vm:DevicePropertiesViewModel">
 
-  <!-- The panel's frame: the same "Sidebar" look as the Device Library on the left, 300 units wide -->
-  <Border Classes="Sidebar" Width="300">
+  <!-- Step 22.3: this is now only the CONTENT of a floating window (DeviceWindowView). The frame, the title row with the
+       device's name and kind, the close (X) button, moving and resizing - are all in DeviceWindowView. Until step 22.3
+       this file also had the frame ("Sidebar", 300 units wide, stuck to the right edge) and the title row.
+       DockPanel = the role sentence sticks to the top; the last child (the scrolling content) fills the rest -->
+  <DockPanel Margin="14,10,14,14">
 
-    <!-- DockPanel = the title row sticks to the top; the last child (the scrolling content) fills the rest -->
-    <DockPanel Margin="14">
+      <!-- Step 12: what the device does in a network - the device's own answer to RoleDescription (polymorphism).
+           Caption = small grey text; TextWrapping="Wrap" = a long sentence breaks into several lines -->
+      <TextBlock DockPanel.Dock="Top" Text="{Binding DeviceRoleText}" Classes="Caption" TextWrapping="Wrap" Margin="0,0,0,12" />
 
-      <!-- ===== Title row: the device's name on the left, the close (X) button on the right =====
-           Grid with two columns: "*" = take all the room that is left, "Auto" = just as wide as the button -->
-      <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,12">
-        <StackPanel Grid.Column="0" Spacing="2">
-          <!-- The big title. Binding = shows DeviceName and updates by itself when it changes -->
-          <TextBlock Text="{Binding DeviceName}" Classes="H2" TextWrapping="Wrap" />
-          <!-- The device's kind under it, e.g. "Router" -->
-          <TextBlock Text="{Binding DeviceTypeText}" Classes="BodySecondary" />
-          <!-- Step 12: what the device does in a network - the device's own answer to RoleDescription (polymorphism).
-               Caption = small grey text; TextWrapping="Wrap" = a long sentence breaks into several lines -->
-          <TextBlock Text="{Binding DeviceRoleText}" Classes="Caption" TextWrapping="Wrap" Margin="0,4,0,0" />
-        </StackPanel>
-        <!-- The X button: runs CloseCommand in the view model (CommunityToolkit made it from the Close() method) -->
-        <Button Grid.Column="1" Classes="Icon" VerticalAlignment="Top" Command="{Binding CloseCommand}" ToolTip.Tip="Close">
-          <PathIcon Data="{StaticResource Icon.Close}" Classes="SM" />
-        </Button>
-      </Grid>
-
-      <!-- ===== The content - scrolls when the panel is taller than the window ===== -->
+      <!-- ===== The content - scrolls when the window is shorter than the sections ===== -->
       <ScrollViewer>
-        <!-- StackPanel = the sections one under the other, Space.MD (12 units) apart -->
-        <StackPanel Spacing="{DynamicResource Space.MD}">
+        <!-- StackPanel = the sections one under the other, Space.MD (12 units) apart.
+             Margin on the right = room for the scroll bar, so it does not cover the boxes -->
+        <StackPanel Spacing="{DynamicResource Space.MD}" Margin="0,0,10,0">
 
           <!-- ===== Section: GENERAL - the device's name ===== -->
           <TextBlock Text="GENERAL" Classes="Label" />
@@ -478,7 +466,6 @@
         </StackPanel>
       </ScrollViewer>
 
-    </DockPanel>
-  </Border>
+  </DockPanel>
 
 </UserControl>
