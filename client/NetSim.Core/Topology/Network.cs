@@ -197,6 +197,12 @@ public sealed class Network
             throw new DomainException("These two interfaces are already connected to each other.");
         }
 
+        // Step 22.2: a subinterface is a virtual port - its cable is the one in its physical port
+        if (endpointA.IsSubinterface || endpointB.IsSubinterface)
+        {
+            throw new DomainException("A cable can't be plugged into a subinterface - plug it into the physical port.");
+        }
+
         // Make the cable (Connection.Create checks the other rules and plugs it into both ports)
         var connection = Connection.Create(endpointA, endpointB, connectionType);
 

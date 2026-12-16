@@ -1,6 +1,9 @@
 using NetSim.Core.Common;       // EntityId
 using NetSim.Core.Networking;   // NetworkInterface (step 17)
 using NetSim.Core.Routing;      // RoutingTable, StaticRoute (step 21)
+using NetSim.Core.Switching;    // VlanIds (step 22.2)
+using System.Globalization;     // CultureInfo (step 22.2)
+using NetSim.Core.Common.Exceptions;   // DomainException (step 22.2)
 using NetSim.Core.Simulation;   // EthernetFrame, IFrameContext (step 17)
 
 namespace NetSim.Core.Devices;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
@@ -62,7 +65,8 @@ public class Router : NetworkDevice, IIpDevice
     // Purpose:       What a router does with a frame that reached it (step 17 - its own answer to NetworkDevice's
     //                abstract ReceiveFrame).
     // Precondition:  receives inPort - the port it arrived on; frame - the frame; context - what it may do with it.
-    // Postcondition: returns nothing. A frame with a VLAN tag is dropped (step 22). A frame for another device is
+    // Postcondition: returns nothing. A frame with a VLAN tag belongs to the subinterface of its VLAN (step 22.2) - it is
+    //                dropped when this port has none. A frame for another device is
     //                dropped. A frame addressed to THIS port's MAC address
     //                or to everyone (broadcast):
     //                - an ARP message -> the ARP code (step 19 - it answers a question about this port's address and
@@ -76,12 +80,28 @@ public class Router : NetworkDevice, IIpDevice
     // goes in a NEW frame, with new MAC addresses, and 1 off the TTL
     protected internal override void ReceiveFrame(NetworkInterface inPort, EthernetFrame frame, IFrameContext context)
     {
-        // Step 22: a frame with a VLAN tag - only switches understand tags (it came out of a TRUNK port, which should lead
-        // to another switch). "is { } tag" = it has a tag - keep it in "tag"
+        // Step 22.2: a frame with a VLAN tag came in on a trunk ("router on a stick"): it belongs to the SUBINTERFACE of
+        // that VLAN on this port - from here on it is handled as if it came in on that subinterface, without the tag.
+        // (Step 22 dropped every tagged frame; now only a VLAN with no subinterface is dropped.)
+        // "is { } tag" = it has a tag - keep it in "tag"
         if (frame.VlanTag is { } tag)
         {
-            context.Drop(inPort, frame, $"a tagged frame (VLAN {tag}) - this device does not understand VLAN tags (is it plugged into a trunk port?)");
-            return;
+            var subinterface = Interfaces.FirstOrDefault(p => ReferenceEquals(p.Parent, inPort) && p.SubinterfaceVlan == tag);
+
+            if (subinterface is null)
+            {
+                context.Drop(inPort, frame, $"VLAN {tag} has no subinterface on {inPort.ShortName}");
+                return;
+            }
+
+            if (!subinterface.IsEnabled)
+            {
+                context.Drop(inPort, frame, $"the subinterface {subinterface.ShortName} is turned off");
+                return;
+            }
+
+            inPort = subinterface;           // the virtual port it belongs to
+            frame = frame.WithVlanTag(null); // the tag's job is done (the same frame, same id)
         }
 
         // For another device -> not the router's business
@@ -116,6 +136,83 @@ public class Router : NetworkDevice, IIpDevice
 
         // Anything else for this port, or for everyone -> take it
         context.Accept(inPort, frame);
+    }
+
+    // ----- Subinterfaces - "router on a stick" (step 22.2) -----
+
+    // The most subinterfaces one router may have
+    public const int MaxSubinterfaces = 32;
+
+    // The router's subinterfaces (virtual ports), in the order they were added
+    public IEnumerable<NetworkInterface> Subinterfaces => Interfaces.Where(p => p.IsSubinterface);
+
+    // Purpose:       Adds a subinterface: a virtual port for one VLAN on a physical port, named like on Cisco - the port's
+    //                name, a dot, and the VLAN number (e.g. "GigabitEthernet0/0.10").
+    // Precondition:  receives parent - one of this router's physical Ethernet ports; vlan - the VLAN (1 to 4094).
+    // Postcondition: returns the new subinterface (no IP address yet - it gets one like any port). Throws DomainException,
+    //                with a clear reason, when the port is not this router's / not Ethernet / a subinterface itself, the
+    //                VLAN is not valid, the subinterface already exists, or the router already has MaxSubinterfaces.
+    public NetworkInterface AddSubinterface(NetworkInterface parent, int vlan)
+    {
+        ArgumentNullException.ThrowIfNull(parent);   // null is not allowed
+
+        if (!ReferenceEquals(parent.Device, this))
+            throw new DomainException($"{parent.Name} is not a port of {Name}.");
+
+        if (parent.IsSubinterface || !parent.SupportsEthernet)
+            throw new DomainException($"{parent.Name} can't hold subinterfaces - pick an Ethernet port.");
+
+        VlanIds.Check(vlan);
+
+        var name = $"{parent.Name}.{vlan.ToString(CultureInfo.InvariantCulture)}";
+        if (Interfaces.Any(p => p.Name == name))
+            throw new DomainException($"{name} already exists.");
+
+        if (Subinterfaces.Count() >= MaxSubinterfaces)
+            throw new DomainException($"A router holds at most {MaxSubinterfaces} subinterfaces.");
+
+        // A new port of the same kind, made a subinterface of the physical one (same MAC address)
+        var subinterface = AddInterface(name, parent.InterfaceType);
+        subinterface.MakeSubinterfaceOf(parent, vlan);
+        return subinterface;
+    }
+
+    // Purpose:       Removes a subinterface (and so its IP address, and its routing table line).
+    // Precondition:  receives subinterface - one of this router's subinterfaces.
+    // Postcondition: returns true when it was removed; the ARP lines learned on it are forgotten. Throws DomainException
+    //                when it is not a subinterface of this router (a physical port can't be removed).
+    public bool RemoveSubinterface(NetworkInterface subinterface)
+    {
+        ArgumentNullException.ThrowIfNull(subinterface);   // null is not allowed
+
+        if (!ReferenceEquals(subinterface.Device, this) || !subinterface.IsSubinterface)
+            throw new DomainException($"{subinterface.Name} is not a subinterface of {Name}.");
+
+        Arp.Cache.RemovePort(subinterface);   // what was learned through it means nothing now
+        return RemoveInterface(subinterface);
+    }
+
+    // Purpose:       After loading a saved router: every port whose name is "<port>.<number>" becomes again a subinterface
+    //                of that port (the name says it all, so nothing else had to be saved).
+    // Precondition:  receives nothing. All the saved ports were added already.
+    // Postcondition: returns nothing - the subinterfaces are linked to their physical ports; a name whose port is
+    //                missing, or whose number is not a VLAN, is left as it is.
+    private void LinkSavedSubinterfaces()
+    {
+        foreach (var port in Interfaces.Where(p => !p.IsSubinterface).ToList())
+        {
+            var dot = port.Name.LastIndexOf('.');
+            if (dot <= 0)
+                continue;   // a normal port name
+
+            var parent = Interfaces.FirstOrDefault(p => p.Name == port.Name[..dot] && !p.IsSubinterface);
+            if (parent is not null &&
+                int.TryParse(port.Name[(dot + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out var vlan) &&
+                VlanIds.IsValid(vlan))
+            {
+                port.MakeSubinterfaceOf(parent, vlan);
+            }
+        }
     }
 
     // ----- Static routes (step 21) -----
@@ -163,7 +260,7 @@ public class Router : NetworkDevice, IIpDevice
     // Precondition:  receives settings - the device's settings "bag" from the save, not null (may be empty).
     // Postcondition: returns nothing. IpRoutingEnabled has the saved value; when it is missing or not "true"/"false",
     //                it keeps its default (true). Step 21: the static routes are the saved ones (none when missing; a
-    //                damaged route is skipped).
+    //                damaged route is skipped). Step 22.2: saved ports named "<port>.<VLAN>" become subinterfaces again.
     protected internal override void LoadSettings(IReadOnlyDictionary<string, string> settings)
     {
         // "TryGetValue" = is the setting in the bag? If yes, its text goes into "text".
@@ -177,5 +274,8 @@ public class Router : NetworkDevice, IIpDevice
         // Step 21: the static routes ("?" = null when the bag has none - then the table has none)
         settings.TryGetValue(StaticRoutesKey, out var routes);
         Routing.LoadSettingsText(routes);
+
+        // Step 22.2: the saved ports named like "GigabitEthernet0/0.10" are subinterfaces again
+        LinkSavedSubinterfaces();
     }
 }

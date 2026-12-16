@@ -65,7 +65,16 @@ public sealed class DeviceInterfaceItem
         DefaultGatewayText = networkInterface.IPv4DefaultGateway?.ToString() ?? "-";
 
         // Where the port's cable goes. "is { } connection" = the port has a cable - keep it in "connection"
-        if (networkInterface.Connection is { } connection)
+        // Step 22.2: a subinterface has no cable of its own - it says which physical port it lives on, and where THAT
+        // port's cable goes. "is { } parent" = it is a subinterface - keep its physical port in "parent"
+        if (networkInterface.Parent is { } parent)
+        {
+            SubinterfaceText = $"Subinterface of {parent.ShortName} · VLAN {networkInterface.SubinterfaceVlan}";
+            ConnectedToText = parent.Connection is { } parentCable
+                ? $"{parentCable.GetOtherEndpoint(parent).Device.Name} {parentCable.GetOtherEndpoint(parent).ShortName} (through {parent.ShortName})"
+                : $"Not connected (through {parent.ShortName})";
+        }
+        else if (networkInterface.Connection is { } connection)
         {
             // The port at the OTHER end of the cable (Connection.GetOtherEndpoint, step 1)
             var other = connection.GetOtherEndpoint(networkInterface);
@@ -101,4 +110,6 @@ public sealed class DeviceInterfaceItem
     public string ToggleText { get; }              // the button's text: "Turn off" or "Turn on"
     public string? VlanText { get; }               // step 22: a switch port's VLAN, e.g. "Trunk · all VLANs" - null otherwise
     public bool HasVlanText => VlanText is not null;   // step 22: show the VLAN line only for a switch port
+    public string? SubinterfaceText { get; }       // step 22.2: e.g. "Subinterface of G0/0 · VLAN 10" - null for a physical port
+    public bool IsSubinterface => SubinterfaceText is not null;   // step 22.2: show that line, and the Remove button
 }

@@ -194,6 +194,23 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
     [ObservableProperty]
     private string? _vlanError;
 
+    // ----- SUBINTERFACES (step 22.2) - shown for a router -----
+
+    // The router's physical Ethernet ports - the ones a subinterface can be added to. Filled by LoadInterfaces
+    public ObservableCollection<DeviceInterfaceItem> SubinterfaceParents { get; } = [];
+
+    // The physical port picked for "Add subinterface"
+    [ObservableProperty]
+    private DeviceInterfaceItem? _selectedSubinterfaceParent;
+
+    // The "VLAN" box of "Add subinterface". Plain text - checked only when Add is pressed
+    [ObservableProperty]
+    private string _subinterfaceVlanInput = string.Empty;
+
+    // Why adding (or removing) a subinterface was refused, or null
+    [ObservableProperty]
+    private string? _subinterfaceError;
+
     // ----- ROUTING TABLE (step 21) - shown for a router -----
 
     // Is the shown device a router? true = the ROUTING TABLE section is visible
@@ -868,6 +885,51 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         VlanError = result.IsSuccess ? null : result.ErrorMessage;
     }
 
+    // ----- SUBINTERFACES (step 22.2) -----
+
+    // Purpose:       The SUBINTERFACES "Add" button - adds a subinterface for the typed VLAN on the picked physical port.
+    // Precondition:  receives nothing (uses SelectedSubinterfaceParent and SubinterfaceVlanInput). A router should be shown.
+    // Postcondition: returns nothing. The subinterface exists (it appears in PORTS and in IP SETTINGS - the service
+    //                raised InterfacesChanged) and the VLAN box is empty again; or SubinterfaceError says why not.
+    // [RelayCommand] = CommunityToolkit makes "AddSubinterfaceCommand", which the button calls
+    [RelayCommand]
+    private void AddSubinterface()
+    {
+        if (_device is not Router router || SelectedSubinterfaceParent is not { } parent)
+            return;
+
+        // A whole number (Core checks 1-4094)
+        if (!int.TryParse(SubinterfaceVlanInput.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var vlan))
+        {
+            SubinterfaceError = $"Type the VLAN as a number from {VlanIds.Min} to {VlanIds.Max}, e.g. 10.";
+            return;
+        }
+
+        var result = _deviceService.AddRouterSubinterface(router, parent.Interface, vlan);
+        if (!result.IsSuccess)
+        {
+            SubinterfaceError = result.ErrorMessage;
+            return;
+        }
+
+        SubinterfaceError = null;
+        SubinterfaceVlanInput = string.Empty;   // ready for the next one
+    }
+
+    // Purpose:       A subinterface card's "Remove" button - removes that subinterface.
+    // Precondition:  receives port - the card whose button was pressed (CommandParameter).
+    // Postcondition: returns nothing - it is gone (InterfacesChanged), or SubinterfaceError says why not.
+    // [RelayCommand] on a method WITH a parameter = "RemoveSubinterfaceCommand", and the card arrives as "port"
+    [RelayCommand]
+    private void RemoveSubinterface(DeviceInterfaceItem? port)
+    {
+        if (port is null || _device is not Router router)
+            return;
+
+        var result = _deviceService.RemoveRouterSubinterface(router, port.Interface);
+        SubinterfaceError = result.IsSuccess ? null : result.ErrorMessage;
+    }
+
     // ----- ROUTING TABLE (step 21) -----
 
     // Purpose:       Shows or hides the ROUTING TABLE section for the shown device.
@@ -881,6 +943,8 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         RouteNetworkInput = string.Empty;     // nor its typed route
         RouteMaskInput = "255.255.255.0";
         RouteNextHopInput = string.Empty;
+        SubinterfaceError = null;             // step 22.2: nor its subinterface error / typed VLAN
+        SubinterfaceVlanInput = string.Empty;
 
         // "is Router router" = the shown device IS a router - keep it as one in "router"
         if (_device is Router router)
@@ -1041,12 +1105,14 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         // "?." = no line picked -> null
         var previousPort = SelectedPort?.Interface;
         var previousVlanPort = SelectedVlanPort?.Interface;   // step 22: the same for VLAN SETTINGS
+        var previousParent = SelectedSubinterfaceParent?.Interface;   // step 22.2: the same for SUBINTERFACES
 
         _isReloading = true;   // from here, changes of SelectedPort are only the reload - OnSelectedPortChanged ignores them
 
         Interfaces.Clear();    // throw away the old lines
         IPv4Ports.Clear();     // of both lists
         VlanPorts.Clear();     // step 22: and of the VLAN SETTINGS list
+        SubinterfaceParents.Clear();   // step 22.2: and of the SUBINTERFACES list
 
         // "is not null" = a device IS shown - build its lines (when it is null, the lists simply stay empty)
         if (_device is not null)
@@ -1064,6 +1130,10 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
                 {
                     IPv4Ports.Add(item);
 
+                    // Step 22.2: on a router, a physical Ethernet port can get subinterfaces
+                    if (_device is Router && !networkInterface.IsSubinterface && networkInterface.SupportsEthernet)
+                        SubinterfaceParents.Add(item);
+
                     // Step 22: on a switch, the same ports can get VLAN settings
                     if (_device is Switch)
                         VlanPorts.Add(item);
@@ -1075,6 +1145,8 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         // none is (another device, or it is gone); "?? IPv4Ports.FirstOrDefault()" = then the first line (or null if empty)
         SelectedPort = IPv4Ports.FirstOrDefault(p => p.Interface == previousPort) ?? IPv4Ports.FirstOrDefault();
         SelectedVlanPort = VlanPorts.FirstOrDefault(p => p.Interface == previousVlanPort) ?? VlanPorts.FirstOrDefault();   // step 22
+        SelectedSubinterfaceParent = SubinterfaceParents.FirstOrDefault(p => p.Interface == previousParent)
+            ?? SubinterfaceParents.FirstOrDefault();   // step 22.2
 
         _isReloading = false;   // the reload is over
 
@@ -1108,7 +1180,9 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
             return string.Empty;
         }
 
-        var ports = _device.Interfaces;                    // the device's real ports (not the lines - the lines are only text)
+        // the device's real ports (not the lines - the lines are only text). Step 22.2: without the subinterfaces - they are
+        // virtual, and are counted with their physical port
+        var ports = _device.Interfaces.Where(p => !p.IsSubinterface).ToList();
 
         var total = ports.Count;                           // how many ports it has
         var up = ports.Count(p => p.IsOperational);        // Count(test) = how many pass the test: working ones

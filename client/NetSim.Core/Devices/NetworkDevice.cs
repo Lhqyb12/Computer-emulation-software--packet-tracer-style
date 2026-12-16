@@ -181,7 +181,9 @@ public abstract class NetworkDevice
         ArgumentNullException.ThrowIfNull(networkInterface);
 
         // A port with a cable in it can't be removed - remove the cable first
-        if (networkInterface.IsConnected)
+        // "Connection is not null" (step 22.2) = a cable is plugged into THIS port (a subinterface reports its physical
+        // port's cable in IsConnected - but it holds no cable itself, so it can always be removed)
+        if (networkInterface.Connection is not null)
         {
             throw new DomainException(
                 $"Interface '{networkInterface.Name}' on device '{Name}' is still connected; remove the connection first.");

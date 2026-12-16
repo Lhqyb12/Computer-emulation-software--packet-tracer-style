@@ -127,6 +127,15 @@ public sealed class ArpCache
     // Postcondition: returns nothing - the table has no lines; the device asks again before its next message.
     public void Clear() => _entries.Clear();
 
+    // Purpose:       Step 22.2 - forgets every line learned on one port (e.g. a subinterface that was removed).
+    // Precondition:  receives port.
+    // Postcondition: returns how many lines were removed.
+    public int RemovePort(NetworkInterface port) =>
+        _entries.Values.Where(e => ReferenceEquals(e.Port, port))
+            .Select(e => e.IpAddress)
+            .ToList()                                      // a separate list - a Dictionary can't change while it is read
+            .Count(address => _entries.Remove(address));   // remove each one, and count them
+
     // Purpose:       Is a line still true?
     // Precondition:  receives entry - a line of the table; now - the simulation time.
     // Postcondition: returns true when it is younger than the aging time AND its port is on and has a cable.

@@ -140,4 +140,21 @@ public interface IDeviceService
     //                no project; NotFound: the switch is not in the open network; ValidationError: a bad VLAN number or
     //                list, or a port of another device) - then nothing changed.
     OperationResult SetSwitchPortVlan(Switch networkSwitch, NetworkInterface port, SwitchPortMode mode, int accessVlan, string? trunkAllowed);
+
+    // ----- A router's subinterfaces - "router on a stick" (step 22.2) -----
+
+    // Purpose:       Adds a subinterface to a router: a virtual port for one VLAN on a physical Ethernet port, e.g.
+    //                "GigabitEthernet0/0.10". It gets its IP address afterwards, like any port.
+    // Precondition:  receives router - a router of the open network; parent - one of its physical Ethernet ports;
+    //                vlan - the VLAN (1 to 4094).
+    // Postcondition: returns an OperationResult: success (the subinterface exists, the cards and lists show it -
+    //                InterfacesChanged was raised - and the project is marked "unsaved"), or failure + why (InvalidState /
+    //                NotFound as above; ValidationError: not an Ethernet port, a bad VLAN, already there, too many).
+    OperationResult AddRouterSubinterface(Router router, NetworkInterface parent, int vlan);
+
+    // Purpose:       Removes a router's subinterface (with its IP address).
+    // Precondition:  receives router - a router of the open network; subinterface - one of its subinterfaces.
+    // Postcondition: returns an OperationResult: success (gone - InterfacesChanged raised, the project marked "unsaved"),
+    //                or failure + why (ValidationError: not a subinterface of this router).
+    OperationResult RemoveRouterSubinterface(Router router, NetworkInterface subinterface);
 }

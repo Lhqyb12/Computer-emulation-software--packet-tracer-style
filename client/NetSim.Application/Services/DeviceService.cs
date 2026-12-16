@@ -470,6 +470,65 @@ public sealed class DeviceService : IDeviceService
         return OperationResult.Success();
     }
 
+    // ----- A router's subinterfaces (step 22.2) -----
+
+    // Purpose:       Adds a subinterface to a router (see IDeviceService).
+    // Precondition:  receives router - a router of the open network; parent; vlan.
+    // Postcondition: returns success (InterfacesChanged raised, the project marked "unsaved") or failure + why.
+    public OperationResult AddRouterSubinterface(Router router, NetworkInterface parent, int vlan)
+    {
+        ArgumentNullException.ThrowIfNull(router);   // null is not allowed
+        ArgumentNullException.ThrowIfNull(parent);
+
+        var failure = CheckDeviceInOpenNetwork(router, out _);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        // "try" = Core refuses a bad port / VLAN / a second copy with a DomainException - turn it into a failure answer
+        try
+        {
+            router.AddSubinterface(parent, vlan);
+        }
+        catch (DomainException ex)
+        {
+            return OperationResult.Failure(OperationErrorType.ValidationError, ex.Message);
+        }
+
+        _applicationState.MarkCurrentProjectDirty();       // saved with the project, like every port
+        InterfacesChanged?.Invoke(this, EventArgs.Empty);  // the new port appears in PORTS and in IP SETTINGS
+        return OperationResult.Success();
+    }
+
+    // Purpose:       Removes a router's subinterface (see IDeviceService).
+    // Precondition:  receives router - a router of the open network; subinterface.
+    // Postcondition: returns success (InterfacesChanged raised, the project marked "unsaved") or failure + why.
+    public OperationResult RemoveRouterSubinterface(Router router, NetworkInterface subinterface)
+    {
+        ArgumentNullException.ThrowIfNull(router);   // null is not allowed
+        ArgumentNullException.ThrowIfNull(subinterface);
+
+        var failure = CheckDeviceInOpenNetwork(router, out _);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        try
+        {
+            router.RemoveSubinterface(subinterface);
+        }
+        catch (DomainException ex)
+        {
+            return OperationResult.Failure(OperationErrorType.ValidationError, ex.Message);
+        }
+
+        _applicationState.MarkCurrentProjectDirty();
+        InterfacesChanged?.Invoke(this, EventArgs.Empty);  // the port's card and its IP SETTINGS line disappear
+        return OperationResult.Success();
+    }
+
     // ----- Inside helpers -----
 
     // Purpose:       Checks that a project is open and that a device belongs to its network.

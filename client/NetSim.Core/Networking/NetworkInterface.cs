@@ -79,16 +79,51 @@ public sealed class NetworkInterface
     public Connection? Connection { get; private set; }
 
     // True when a cable is plugged in
-    public bool IsConnected => Connection is not null;
+    // Step 22.2: a subinterface has no cable of its own - it counts as plugged in while its physical port is
+    public bool IsConnected => Parent?.IsConnected ?? Connection is not null;
 
     // True when the user turned the port on
-    public bool IsEnabled => AdministrativeState == InterfaceAdministrativeState.Enabled;
+    // Step 22.2: a subinterface works only while its physical port is on too ("?? true" = a physical port has no parent)
+    public bool IsEnabled => AdministrativeState == InterfaceAdministrativeState.Enabled && (Parent?.IsEnabled ?? true);
 
     // True when a new cable can be plugged in: turned on, and nothing plugged in yet
-    public bool IsAvailable => IsEnabled && !IsConnected;
+    // Step 22.2: never for a subinterface - a cable can't be plugged into a virtual port
+    public bool IsAvailable => !IsSubinterface && IsEnabled && !IsConnected;
 
     // True when the port really works: turned on AND up
-    public bool IsOperational => IsEnabled && OperationalState == InterfaceOperationalState.Up;
+    // Step 22.2: a subinterface works exactly while its physical port works (and it is on itself)
+    public bool IsOperational => IsEnabled && (Parent?.IsOperational ?? OperationalState == InterfaceOperationalState.Up);
+
+    // ----- Subinterfaces (step 22.2, "router on a stick") -----
+
+    // The PHYSICAL port this subinterface lives on, or null for a normal (physical) port. A subinterface is a virtual
+    // port of a router: one cable (a trunk to a switch) carries several VLANs, and each VLAN gets its own virtual port
+    // with its own IP address - e.g. "GigabitEthernet0/0.10" for VLAN 10 on G0/0
+    public NetworkInterface? Parent { get; private set; }
+
+    // The VLAN a subinterface belongs to (the number after the dot), or null for a physical port
+    public int? SubinterfaceVlan { get; private set; }
+
+    // true for a subinterface
+    public bool IsSubinterface => Parent is not null;
+
+    // Purpose:       Makes this port a subinterface of a physical port. "internal" = only code inside NetSim.Core (the
+    //                router) calls it, right after creating the port.
+    // Precondition:  receives parent - the physical port (same device, has a MAC address, not a subinterface itself);
+    //                vlan - its VLAN (already checked).
+    // Postcondition: returns nothing - the port is a subinterface, with the parent's MAC address (like on Cisco: all the
+    //                subinterfaces of a port share its MAC). Throws DomainException when the parent is not valid.
+    internal void MakeSubinterfaceOf(NetworkInterface parent, int vlan)
+    {
+        ArgumentNullException.ThrowIfNull(parent);   // null is not allowed
+
+        if (!ReferenceEquals(parent.Device, Device) || parent.IsSubinterface || parent.MacAddress is null)
+            throw new DomainException($"{parent.Name} can't hold subinterfaces.");
+
+        Parent = parent;
+        SubinterfaceVlan = vlan;
+        MacAddress = parent.MacAddress;   // the same MAC address as the physical port
+    }
 
     // ----- IPv4 settings (step 10) -----
 

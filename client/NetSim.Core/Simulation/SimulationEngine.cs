@@ -242,10 +242,26 @@ public sealed class SimulationEngine : IDisposable, IFrameSender
     }
 
     // Purpose:       Puts a frame on the cable of a port, after checking it can really go out.
-    // Precondition:  receives outPort; frame; hops - how many devices the frame has passed so far. Owner thread only.
+    // Precondition:  receives outPort - a port, or (step 22.2) a subinterface: then the frame leaves its physical port with
+    //                the subinterface's VLAN tag; frame; hops - how many devices the frame has passed so far. Owner thread only.
     // Postcondition: returns nothing - FrameSent (it is on the cable, arriving at the next tick) or FrameDropped (why).
     private void SendCore(NetworkInterface outPort, EthernetFrame frame, int hops)
     {
+        // Step 22.2: a SUBINTERFACE has no cable of its own - the frame goes out of its PHYSICAL port, with the
+        // subinterface's VLAN tag (so the switch at the other end of the trunk knows its VLAN). "is { } parent" = it has
+        // a physical port - keep it in "parent"
+        if (outPort.Parent is { } parent && outPort.SubinterfaceVlan is { } vlan)
+        {
+            if (!outPort.IsEnabled)
+            {
+                FrameDropped?.Invoke(this, new SimulationEventArgs(outPort.Device, outPort, frame, "the subinterface (or its port) is turned off"));
+                return;
+            }
+
+            frame = frame.WithVlanTag(vlan);   // the same frame (same id), with the tag
+            outPort = parent;                  // out of the physical port - the checks below are about it
+        }
+
         // The checks, in order - the first one that fails is the reason. "switch" with no value = the first true "when"
         string? problem = true switch
         {

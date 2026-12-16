@@ -105,6 +105,43 @@
             </StackPanel>
           </Border>
 
+          <!-- ===== Section: SUBINTERFACES (step 22.2) - "router on a stick": virtual ports, one per VLAN, on one trunk cable =====
+               IsVisible = IsRouter: shown only for a router -->
+          <TextBlock Text="SUBINTERFACES" Classes="Label" IsVisible="{Binding IsRouter}" />
+          <Border Classes="GroupContainer" IsVisible="{Binding IsRouter}">
+            <StackPanel Spacing="{DynamicResource Space.SM}">
+
+              <!-- The physical port the subinterface goes on (only Ethernet ports - not Serial, not Console) -->
+              <TextBlock Text="Add a subinterface on" Classes="Label" />
+              <ComboBox ItemsSource="{Binding SubinterfaceParents}" SelectedItem="{Binding SelectedSubinterfaceParent, Mode=TwoWay}"
+                        HorizontalAlignment="Stretch">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate DataType="vm:DeviceInterfaceItem">
+                    <TextBlock Text="{Binding Name}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+
+              <!-- The VLAN, and the button. The new port is named "<port>.<VLAN>", e.g. GigabitEthernet0/0.10 -->
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox Grid.Column="0" Text="{Binding SubinterfaceVlanInput, Mode=TwoWay}" PlaceholderText="VLAN, e.g. 10" MaxLength="4"
+                         Classes.Error="{Binding SubinterfaceError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <Button Grid.Column="1" Content="Add" Classes="Primary" Command="{Binding AddSubinterfaceCommand}"
+                        ToolTip.Tip="A virtual port for this VLAN - give it an IP address in IP SETTINGS, like any port" />
+              </Grid>
+
+              <!-- Why it was refused - the red box, visible only while SubinterfaceError has text -->
+              <Border Classes="Notification Error"
+                      IsVisible="{Binding SubinterfaceError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock Text="{Binding SubinterfaceError}" Classes="Body" TextWrapping="Wrap" />
+              </Border>
+
+              <TextBlock Text="Plug the port into a switch TRUNK port. Each subinterface gets the frames of its VLAN, and is the default gateway of that VLAN. Its card appears in PORTS (with a Remove button)."
+                         Classes="Caption" TextWrapping="Wrap" />
+
+            </StackPanel>
+          </Border>
+
           <!-- ===== Section: ROUTING TABLE (step 21) - where the router sends a packet for each network =====
                IsVisible = IsRouter: shown only for a router -->
           <TextBlock Text="ROUTING TABLE" Classes="Label" IsVisible="{Binding IsRouter}" />
@@ -427,6 +464,8 @@
                     <TextBlock Text="{Binding ConnectedToText, StringFormat='Connected to: {0}'}" Classes="Caption" />
                     <!-- Step 22: a switch port's VLAN, e.g. "VLAN: Access · VLAN 10" - only for a switch (HasVlanText) -->
                     <TextBlock Text="{Binding VlanText, StringFormat='VLAN: {0}'}" Classes="Caption" IsVisible="{Binding HasVlanText}" />
+                    <!-- Step 22.2: a subinterface says which physical port and VLAN it is, e.g. "Subinterface of G0/0 · VLAN 10" -->
+                    <TextBlock Text="{Binding SubinterfaceText}" Classes="Caption" FontWeight="SemiBold" IsVisible="{Binding IsSubinterface}" />
 
                     <!-- Step 10: the port's address and mask, e.g. "IP 192.168.1.10 / 255.255.255.0" ("IP - / -" when none).
                          The card's DataContext is the LINE, but "can this device have addresses?" belongs to the PANEL, so:
@@ -455,6 +494,12 @@
                          port's line - it is handed to TogglePort(port), so the command knows which card was pressed -->
                     <Button Content="{Binding ToggleText}" Classes="Secondary" HorizontalAlignment="Right" Margin="0,4,0,0"
                             Command="{Binding $parent[ItemsControl].((vm:DevicePropertiesViewModel)DataContext).TogglePortCommand}"
+                            CommandParameter="{Binding}" />
+
+                    <!-- Step 22.2: a subinterface can be removed (a physical port can't) - the same CommandParameter idea -->
+                    <Button Content="Remove subinterface" Classes="Secondary" HorizontalAlignment="Right" Margin="0,4,0,0"
+                            IsVisible="{Binding IsSubinterface}"
+                            Command="{Binding $parent[ItemsControl].((vm:DevicePropertiesViewModel)DataContext).RemoveSubinterfaceCommand}"
                             CommandParameter="{Binding}" />
 
                   </StackPanel>
