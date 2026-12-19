@@ -174,4 +174,27 @@ public interface IDeviceService
     // Precondition:  receives router - a router of the open network; name - the pool's name.
     // Postcondition: returns success (gone, the project is marked "unsaved") or failure + why (NotFound: no such pool).
     OperationResult RemoveDhcpPool(Router router, string name);
+
+    // ----- DNS (step 24) -----
+
+    // Purpose:       Sets (or removes) the DNS server typed by hand for a port of a PC, laptop or server.
+    // Precondition:  receives networkInterface - the port (its device in the open network); server - an address, or null
+    //                for none.
+    // Postcondition: returns an OperationResult: success (the project is marked "unsaved", InterfacesChanged was
+    //                raised), or failure + why (InvalidState: no project / the port gets its settings from DHCP / not a
+    //                PC, laptop or server; NotFound; ValidationError: not one device's address).
+    OperationResult SetInterfaceDnsServer(NetworkInterface networkInterface, IPv4Address? server);
+
+    // Purpose:       Adds an A record ("this name belongs to this address") to a Server's DNS server.
+    // Precondition:  receives server - a Server of the open network; name; address; rememberFor - how long a PC may
+    //                remember the answer.
+    // Postcondition: returns an OperationResult: success (the name is answered from now on, the project is marked
+    //                "unsaved"), or failure + why (ValidationError: a bad name / address / time, the name already has a
+    //                record, too many records).
+    OperationResult AddDnsRecord(Server server, string name, IPv4Address address, TimeSpan rememberFor);
+
+    // Purpose:       Removes the record of a name from a Server's DNS server.
+    // Precondition:  receives server - a Server of the open network; name.
+    // Postcondition: returns success (gone, the project is marked "unsaved") or failure + why (NotFound: no such record).
+    OperationResult RemoveDnsRecord(Server server, string name);
 }

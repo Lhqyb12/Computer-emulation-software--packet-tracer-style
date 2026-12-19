@@ -8,6 +8,7 @@ using NetSim.Core.Devices;         // NetworkDevice
 using NetSim.Core.Networking;      // MacAddress
 using NetSim.Core.Simulation;      // SimulationEngine, EthernetFrame, TestPayload, SimulationEventArgs, MacTableEntry, PingSession
 using NetSim.Core.Dhcp;            // DhcpBinding (step 23)
+using NetSim.Core.Dns;             // DnsLookup, DnsName, DnsCacheEntry (step 24)
 
 namespace NetSim.Application.Services;   // the "address" of this file: the Services part of the Application layer
 
@@ -224,7 +225,7 @@ public sealed class SimulationService : ISimulationService, IDisposable
         // One ping at a time per device. "is { IsFinished: false }" = there is a ping, and it has not ended
         if (_pings.TryGetValue(device, out var running) && running is { IsFinished: false })
         {
-            return OperationResult.Failure(OperationErrorType.InvalidState, $"{device.Name} is still pinging {running.Target} - wait for it to end.");
+            return OperationResult.Failure(OperationErrorType.InvalidState, $"{device.Name} is still pinging {running.TargetText} - wait for it to end.");
         }
 
         // A new ping, with its own identifier ("unchecked" = after 65,535 it starts again from 0 instead of failing)
@@ -357,6 +358,96 @@ public sealed class SimulationService : ISimulationService, IDisposable
         return null;
     }
 
+    // ----- DNS (step 24) -----
+
+    // The last "Find address (DNS)" of each device - kept so the panel can show how it went. Not saved
+    private readonly Dictionary<NetworkDevice, DnsLookup> _lookups = [];
+
+    // Purpose:       A device pings a name (see ISimulationService).
+    // Precondition:  receives device - a device of the open network (not null); name. On the UI thread.
+    // Postcondition: returns success (the ping started) or failure + why.
+    public OperationResult StartPingByName(NetworkDevice device, string name)
+    {
+        ArgumentNullException.ThrowIfNull(device);   // null is not allowed
+
+        if (CheckDnsDevice(device, name, out var normalized) is { } failure)
+            return failure;
+
+        if (_pings.TryGetValue(device, out var running) && running is { IsFinished: false })
+            return OperationResult.Failure(OperationErrorType.InvalidState, $"{device.Name} is still pinging {running.TargetText} - wait for it to end.");
+
+        var endDevice = (EndDevice)device;   // CheckDnsDevice made sure it is one
+
+        // 1. The DNS question (or the cache) - 2. a ping that waits for it
+        var lookup = endDevice.Dns.BeginLookup(normalized, device.Interfaces, _engine.SimulationTime, _engine);
+        var session = new PingSession(device, endDevice.Ip, lookup, unchecked(++_nextPingIdentifier));
+        session.Start(_engine, _engine.SimulationTime);   // by name - never throws: a problem becomes a line
+
+        _pings[device] = session;
+        ActivityReported?.Invoke(this, lookup.FromCache
+            ? $"{device.Name} pings {normalized} - {lookup.Address} is in its DNS cache"
+            : $"{device.Name} asks its DNS server for {normalized}");
+        return OperationResult.Success();
+    }
+
+    // Purpose:       Looks a name up only (see ISimulationService).
+    // Precondition:  receives device; name. On the UI thread.
+    // Postcondition: returns success (the lookup started) or failure + why.
+    public OperationResult LookUpName(NetworkDevice device, string name)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+
+        if (CheckDnsDevice(device, name, out var normalized) is { } failure)
+            return failure;
+
+        var lookup = ((EndDevice)device).Dns.BeginLookup(normalized, device.Interfaces, _engine.SimulationTime, _engine);
+        _lookups[device] = lookup;
+        ActivityReported?.Invoke(this, lookup.FromCache
+            ? $"{device.Name}: {normalized} is {lookup.Address} (from its DNS cache)"
+            : $"{device.Name} asks its DNS server for {normalized}");
+        return OperationResult.Success();
+    }
+
+    // Purpose:       How the device's last lookup went (see ISimulationService).
+    // Precondition:  receives device.
+    // Postcondition: returns the text, or null.
+    public string? GetLookupStatus(NetworkDevice device) =>
+        _lookups.TryGetValue(device, out var lookup) ? lookup.Describe() : null;
+
+    // Purpose:       A device's DNS cache (see ISimulationService).
+    // Precondition:  receives device.
+    // Postcondition: returns the remembered answers, or an empty list.
+    public IReadOnlyList<DnsCacheEntry> GetDnsCache(NetworkDevice device) =>
+        device is EndDevice endDevice ? endDevice.Dns.GetCache(_engine.SimulationTime) : [];
+
+    // Purpose:       Empties a device's DNS cache (see ISimulationService).
+    // Precondition:  receives device.
+    // Postcondition: returns nothing.
+    public void ClearDnsCache(NetworkDevice device)
+    {
+        if (device is EndDevice endDevice)
+            endDevice.Dns.ClearCache();
+    }
+
+    // Purpose:       Checks that a device may look a name up: in the open network, a PC / laptop / server, a valid name.
+    // Precondition:  receives device; name; normalized - an "out" box for the checked name (lower case).
+    // Postcondition: returns null when all is fine (normalized holds the name), otherwise the failure answer.
+    private OperationResult? CheckDnsDevice(NetworkDevice device, string? name, out string normalized)
+    {
+        normalized = string.Empty;
+
+        if (_applicationState.CurrentNetwork is not { } network || !network.ContainsDevice(device))
+            return OperationResult.Failure(OperationErrorType.InvalidState, "This device is not in the open network.");
+
+        if (device is not EndDevice)
+            return OperationResult.Failure(OperationErrorType.InvalidState, $"{device.Name} does not look names up - only PCs, laptops and servers do.");
+
+        if (!DnsName.TryNormalize(name, out normalized))
+            return OperationResult.Failure(OperationErrorType.ValidationError, $"\"{name?.Trim()}\" is not a valid name - use letters, digits, \"-\" and dots, e.g. grades.school.");
+
+        return null;
+    }
+
     // Purpose:       Stops listening (called by the DI scope on sign-out).
     // Precondition:  receives nothing.
     // Postcondition: returns nothing - no more events from the engine or the state reach this service.
@@ -390,6 +481,7 @@ public sealed class SimulationService : ISimulationService, IDisposable
     {
         _engine.Clear();
         CancelAllPings();
+        _lookups.Clear();   // step 24: the lookups of the old network mean nothing now
 
         // Step 23: the PCs of the newly opened network whose ports use DHCP ask for their addresses - like computers
         // that were just turned on (the addresses they had are not kept as settings)
@@ -428,6 +520,10 @@ public sealed class SimulationService : ISimulationService, IDisposable
         {
             foreach (var endDevice in network.Devices.OfType<EndDevice>())
                 endDevice.Dhcp.OnTick(now, _engine);
+
+            // Step 24: and every DNS question that waited too long fails
+            foreach (var endDevice in network.Devices.OfType<EndDevice>())
+                endDevice.Dns.OnTick(now);
         }
     }
 

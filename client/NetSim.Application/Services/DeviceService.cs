@@ -9,6 +9,7 @@ using NetSim.Core.Networking;        // brings in NetworkInterface, IPv4Address,
 using NetSim.Core.Routing;           // brings in RouteEntry and StaticRoute - a router's routing table (step 21)
 using NetSim.Core.Switching;         // brings in SwitchPortMode, SwitchPortVlanSettings, AllowedVlans (step 22)
 using NetSim.Core.Dhcp;              // brings in DhcpPool (step 23)
+using NetSim.Core.Dns;               // brings in DnsRecord (step 24)
 using System.Collections.Generic;    // brings in IReadOnlyList (step 21)
 using NetSim.Core.Topology;          // brings in Network - all the devices and cables of the project
 
@@ -595,6 +596,74 @@ public sealed class DeviceService : IDeviceService
         if (!router.DhcpServer.RemovePool(name))
         {
             return OperationResult.Failure(OperationErrorType.NotFound, $"There is no pool named {name}.");
+        }
+
+        _applicationState.MarkCurrentProjectDirty();
+        return OperationResult.Success();
+    }
+
+    // ----- DNS (step 24) -----
+
+    // Purpose:       Sets (or removes) a port's typed DNS server (see IDeviceService).
+    // Precondition:  receives networkInterface; server.
+    // Postcondition: returns success (InterfacesChanged raised, the project marked "unsaved") or failure + why.
+    // ApplyStaticIpChange (step 23) refuses a DHCP port - its DNS server comes from DHCP
+    public OperationResult SetInterfaceDnsServer(NetworkInterface networkInterface, IPv4Address? server)
+    {
+        ArgumentNullException.ThrowIfNull(networkInterface);   // null is not allowed
+
+        // Only PCs, laptops and servers ask DNS. "is not EndDevice endDevice" = not one - otherwise keep it as one
+        if (networkInterface.Device is not EndDevice endDevice)
+        {
+            return OperationResult.Failure(OperationErrorType.InvalidState, $"{networkInterface.Device.Name} does not use a DNS server.");
+        }
+
+        return ApplyStaticIpChange(networkInterface, () => endDevice.Dns.SetTypedServer(networkInterface, server));
+    }
+
+    // Purpose:       Adds an A record (see IDeviceService).
+    // Precondition:  receives server - a Server of the open network; name; address; rememberFor.
+    // Postcondition: returns success (the project is marked "unsaved") or failure + why.
+    public OperationResult AddDnsRecord(Server server, string name, IPv4Address address, TimeSpan rememberFor)
+    {
+        ArgumentNullException.ThrowIfNull(server);   // null is not allowed
+
+        var failure = CheckDeviceInOpenNetwork(server, out _);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        // "try" = Core refuses a bad record (DnsRecord.Create) or a second one / too many (AddRecord) with a DomainException
+        try
+        {
+            server.DnsServer.AddRecord(DnsRecord.Create(name, address, rememberFor));
+        }
+        catch (DomainException ex)
+        {
+            return OperationResult.Failure(OperationErrorType.ValidationError, ex.Message);
+        }
+
+        _applicationState.MarkCurrentProjectDirty();   // the records are saved with the project
+        return OperationResult.Success();
+    }
+
+    // Purpose:       Removes a record (see IDeviceService).
+    // Precondition:  receives server; name.
+    // Postcondition: returns success (the project is marked "unsaved") or failure + why.
+    public OperationResult RemoveDnsRecord(Server server, string name)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+
+        var failure = CheckDeviceInOpenNetwork(server, out _);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        if (!server.DnsServer.RemoveRecord(name))
+        {
+            return OperationResult.Failure(OperationErrorType.NotFound, $"There is no record for {name}.");
         }
 
         _applicationState.MarkCurrentProjectDirty();

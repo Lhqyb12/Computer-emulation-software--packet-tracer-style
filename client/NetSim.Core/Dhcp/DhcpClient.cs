@@ -51,6 +51,9 @@ public sealed class DhcpClient
     // The server that gave the current address (or offered one), or null
     public IPv4Address? ServerAddress { get; private set; }
 
+    // Step 24: the DNS server the DHCP server gave with the address (the pool's DNS), or null
+    public IPv4Address? DnsServer { get; private set; }
+
     // The last thing that happened, in a few words - for the screen
     public string Status { get; private set; }
 
@@ -65,6 +68,7 @@ public sealed class DhcpClient
         ArgumentNullException.ThrowIfNull(sender);   // null is not allowed
 
         Port.ClearIPv4Configuration();   // the old address (and gateway) is not the port's any more
+        DnsServer = null;                // nor the DNS server that came with it (step 24)
         ServerAddress = null;
         _offeredAddress = null;
         SendDiscover(now, sender, "Looking for a DHCP server (Discover sent)...");
@@ -79,6 +83,7 @@ public sealed class DhcpClient
         ServerAddress = null;
         _offeredAddress = null;
         State = DhcpClientState.Selecting;
+        DnsServer = null;   // step 24
         Status = "DHCP is off - the address is typed by hand.";
     }
 
@@ -146,6 +151,7 @@ public sealed class DhcpClient
             case DhcpMessageType.Ack when State is DhcpClientState.Requesting or DhcpClientState.Renewing && message.YourAddress is { } address && message.SubnetMask is { } mask:
                 Port.SetIPv4Configuration(Ipv4InterfaceConfiguration.Create(address, mask));
                 Port.SetIPv4DefaultGateway(message.Gateway);   // after the address - the gateway is checked against it
+                DnsServer = message.Dns;                       // step 24: the DNS server comes with them
                 ServerAddress = message.ServerAddress;
                 _leaseStart = now;
                 _leaseTime = message.LeaseTime ?? TimeSpan.FromDays(1);

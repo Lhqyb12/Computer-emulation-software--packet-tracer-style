@@ -96,6 +96,11 @@
               <TextBox Text="{Binding DefaultGatewayInput, Mode=TwoWay}" PlaceholderText="e.g. 192.168.1.1 (empty = none)"
                        MaxLength="15" IsVisible="{Binding UsesDefaultGateway}" IsReadOnly="{Binding IsDhcpMode}" />
 
+              <!-- Step 24: the DNS server - who turns names into addresses. Typed for Static, filled by DHCP (read-only) -->
+              <TextBlock Text="DNS Server" Classes="Label" IsVisible="{Binding UsesDefaultGateway}" />
+              <TextBox Text="{Binding DnsServerInput, Mode=TwoWay}" PlaceholderText="e.g. 192.168.10.50 (empty = none)"
+                       MaxLength="15" IsVisible="{Binding UsesDefaultGateway}" IsReadOnly="{Binding IsDhcpMode}" />
+
               <!-- Why the IP settings were refused - the red box, visible only while AddressError has text (like NameError) -->
               <Border Classes="Notification Error"
                       IsVisible="{Binding AddressError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
@@ -115,6 +120,62 @@
                 <Button Content="Clear" Classes="Secondary" Command="{Binding ClearIPv4Command}" />
                 <Button Content="Apply" Classes="Primary" Command="{Binding ApplyIPv4Command}" />
               </StackPanel>
+
+            </StackPanel>
+          </Border>
+
+          <!-- ===== Section: DNS SERVER (step 24) - the Server's records: name -> address =====
+               IsVisible = IsServerDevice: shown only for a Server -->
+          <TextBlock Text="DNS SERVER" Classes="Label" IsVisible="{Binding IsServerDevice}" />
+          <Border Classes="GroupContainer" IsVisible="{Binding IsServerDevice}">
+            <StackPanel Spacing="{DynamicResource Space.SM}">
+
+              <!-- The records: "name -> address", "remembered for ... s" under it, and Remove -->
+              <ItemsControl ItemsSource="{Binding DnsRecordRows}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <StackPanel Spacing="6" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="vm:DnsRecordRow">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                      <StackPanel Grid.Column="0" Spacing="0">
+                        <TextBlock Classes="Caption" FontWeight="SemiBold">
+                          <TextBlock.Text>
+                            <MultiBinding StringFormat="{}{0}  →  {1}">
+                              <Binding Path="Name" />
+                              <Binding Path="AddressText" />
+                            </MultiBinding>
+                          </TextBlock.Text>
+                        </TextBlock>
+                        <TextBlock Text="{Binding DetailsText}" Classes="Caption" />
+                      </StackPanel>
+                      <Button Grid.Column="1" Content="Remove" Classes="Secondary" VerticalAlignment="Center"
+                              Command="{Binding $parent[ItemsControl].((vm:DevicePropertiesViewModel)DataContext).RemoveDnsRecordCommand}"
+                              CommandParameter="{Binding}" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+
+              <!-- Add a record: the name, the address it belongs to, and how long a PC may remember the answer -->
+              <TextBlock Text="Add a record (A)" Classes="Label" />
+              <TextBox Text="{Binding RecordNameInput, Mode=TwoWay}" PlaceholderText="Name, e.g. grades.school" MaxLength="253" />
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                <TextBox Grid.Column="0" Text="{Binding RecordAddressInput, Mode=TwoWay}" PlaceholderText="Address, e.g. 192.168.10.50" MaxLength="15" />
+                <TextBox Grid.Column="1" Text="{Binding RecordRememberInput, Mode=TwoWay}" PlaceholderText="Remember for (seconds)" MaxLength="6" />
+              </Grid>
+              <Button Content="Add record" Classes="Primary" HorizontalAlignment="Right" Command="{Binding AddDnsRecordCommand}"
+                      ToolTip.Tip="The DNS server answers this name with this address" />
+
+              <Border Classes="Notification Error"
+                      IsVisible="{Binding DnsRecordError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock Text="{Binding DnsRecordError}" Classes="Body" TextWrapping="Wrap" />
+              </Border>
+
+              <TextBlock Text="The PCs ask this Server's address (their DNS Server in IP SETTINGS, or the DNS of a DHCP pool). &quot;Remember for&quot; = how long they keep the answer in their DNS cache."
+                         Classes="Caption" TextWrapping="Wrap" />
 
             </StackPanel>
           </Border>
@@ -349,6 +410,63 @@
               <!-- Why the times are long: the simulation is slowed down on purpose, so it can be followed -->
               <TextBlock Text="Each cable takes 0.4 s of simulation time, so the times are slow on purpose. A paused simulation makes the ping wait."
                          Classes="Caption" TextWrapping="Wrap" />
+
+            </StackPanel>
+          </Border>
+
+          <!-- ===== Section: DNS (step 24) - turn a name into an address, and the device's DNS cache =====
+               IsVisible = HasDnsClient: a PC, laptop or server -->
+          <TextBlock Text="DNS" Classes="Label" IsVisible="{Binding HasDnsClient}" />
+          <Border Classes="GroupContainer" IsVisible="{Binding HasDnsClient}">
+            <StackPanel Spacing="{DynamicResource Space.SM}">
+
+              <!-- Find the address of a name - only a lookup, no ping (like "nslookup") -->
+              <TextBlock Text="Find the address of" Classes="Label" />
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox Grid.Column="0" Text="{Binding LookupNameInput, Mode=TwoWay}" PlaceholderText="e.g. grades.school" MaxLength="253"
+                         Classes.Error="{Binding LookupError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <Button Grid.Column="1" Content="Find address (DNS)" Classes="Primary" Command="{Binding LookUpNameCommand}"
+                        ToolTip.Tip="Ask this device's DNS server for the name's address (or take it from the DNS cache)" />
+              </Grid>
+
+              <Border Classes="Notification Error"
+                      IsVisible="{Binding LookupError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock Text="{Binding LookupError}" Classes="Body" TextWrapping="Wrap" />
+              </Border>
+
+              <!-- How the last lookup went: "grades.school is 192.168.10.50 (answered by ...)" -->
+              <TextBlock Text="{Binding LookupStatusText}" Classes="Caption" FontWeight="SemiBold" TextWrapping="Wrap"
+                         IsVisible="{Binding LookupStatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+              <!-- The DNS cache: "name -> address", and "forgotten in ... s" under it -->
+              <TextBlock Text="DNS cache (remembered answers)" Classes="Label" />
+              <ItemsControl ItemsSource="{Binding DnsCacheRows}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <StackPanel Spacing="6" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="vm:DnsCacheRow">
+                    <StackPanel Spacing="0">
+                      <TextBlock Classes="Caption" FontWeight="SemiBold">
+                        <TextBlock.Text>
+                          <MultiBinding StringFormat="{}{0}  →  {1}">
+                            <Binding Path="Name" />
+                            <Binding Path="AddressText" />
+                          </MultiBinding>
+                        </TextBlock.Text>
+                      </TextBlock>
+                      <TextBlock Text="{Binding DetailsText}" Classes="Caption" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBlock Text="Nothing remembered yet. Ping a name, or use Find address (DNS)." Classes="Caption" TextWrapping="Wrap"
+                         IsVisible="{Binding !HasDnsCacheRows}" />
+
+              <Button Content="Clear" Classes="Secondary" HorizontalAlignment="Right" Command="{Binding ClearDnsCacheCommand}"
+                      ToolTip.Tip="Forget every remembered answer - like ipconfig /flushdns" />
 
             </StackPanel>
           </Border>

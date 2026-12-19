@@ -2,6 +2,7 @@ using System.Globalization;            // CultureInfo - numbers written the same
 using NetSim.Core.Common.Exceptions;   // DomainException
 using NetSim.Core.Devices;             // NetworkDevice
 using NetSim.Core.Networking;          // IPv4Address
+using NetSim.Core.Dns;                 // DnsLookup, DnsLookupState (step 24)
 
 namespace NetSim.Core.Simulation;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
 
@@ -35,6 +36,8 @@ public sealed class PingSession
     private readonly int? _ttl;                  // step 21: the TTL the questions start with, or null for the device's own
     private readonly List<string> _lines = [];   // what was written so far
     private readonly List<TimeSpan> _roundTrips = [];   // the round-trip time of every answer - for the summary
+    private readonly DnsLookup? _lookup;  // step 24: the DNS question of a ping by name, or null for a ping by address
+    private bool _begun;                       // step 24: true once the first attempt went out (or the ping ended)
 
     private IFrameSender? _sender;      // what puts frames on the cables (the engine) - set by Start
     private ushort _waitingSequence;    // the attempt that waits for its answer right now
@@ -76,7 +79,10 @@ public sealed class PingSession
     public NetworkDevice Device { get; }
 
     // The address it pings
-    public IPv4Address Target { get; }
+    public IPv4Address Target { get; private set; }
+
+    // Step 24: what to show as the target - the name when the ping was by name, otherwise the address
+    public string TargetText => _lookup?.Name ?? Target.ToString();
 
     // What was written so far, line by line (a copy can't be changed from outside: IReadOnlyList)
     public IReadOnlyList<string> Lines => _lines;
@@ -101,10 +107,64 @@ public sealed class PingSession
         if (_sender is not null || IsFinished)
             throw new InvalidOperationException("This ping has already started.");
 
+        _sender = sender;
+
+        // Step 24: a ping by name whose DNS answer has not come yet - it waits (OnTick goes on when the answer is in)
+        if (_lookup is { IsDone: false } lookup)
+        {
+            _lines.Add($"Looking up {lookup.Name} (DNS)...");
+            return;
+        }
+
+        // A ping by address (or a name already found / failed): the unreachable reason is THROWN, so nothing is shown
+        BeginPinging(now, throwWhenUnreachable: true);
+    }
+
+    // Purpose:       Step 24 - another constructor for a ping BY NAME: the target address comes from the DNS lookup.
+    // Precondition:  receives device; ip; lookup - the DNS question of the name (started by the device's DnsResolver);
+    //                identifier; count; timeout; ttl - like the main constructor.
+    // Postcondition: returns nothing (a constructor). ": this(...)" = run the main constructor first (the address is
+    //                filled in when the lookup finds it).
+    public PingSession(NetworkDevice device, IpHandler ip, DnsLookup lookup, ushort identifier, int count = DefaultCount,
+        TimeSpan? timeout = null, int? ttl = null)
+        : this(device, ip, default(IPv4Address), identifier, count, timeout, ttl)
+    {
+        ArgumentNullException.ThrowIfNull(lookup);
+        _lookup = lookup;
+    }
+
+    // Purpose:       Step 24 - starts the attempts (the old body of Start): for a ping by name, first takes the address
+    //                from the DNS lookup - or writes why the name was not found and ends.
+    // Precondition:  receives now; throwWhenUnreachable - true: an unreachable target throws (a ping by address - the
+    //                service shows the reason as an error); false: it is written as a line (a ping by name, later).
+    // Postcondition: returns nothing. The first attempt is on its way; or the ping ended (own address / not found /
+    //                unreachable). Throws DomainException only when throwWhenUnreachable and the target can't be reached.
+    private void BeginPinging(TimeSpan now, bool throwWhenUnreachable)
+    {
+        _begun = true;
+
+        // A ping by name: the name must have been found
+        if (_lookup is { } lookup)
+        {
+            if (lookup.State != DnsLookupState.Found)
+            {
+                _lines.Add(lookup.State == DnsLookupState.NotFound
+                    ? $"Ping request could not find host {lookup.Name}. Please check the name and try again."
+                    : $"Ping request could not find host {lookup.Name}: {lookup.Problem}");
+                Finish();
+                return;
+            }
+
+            Target = lookup.Address!.Value;
+        }
+
+        // The first line, like Windows: "Pinging 192.168.10.50:" or "Pinging grades.school [192.168.10.50]:"
+        var heading = _lookup is null ? $"Pinging {Target}:" : $"Pinging {_lookup.Name} [{Target}]:";
+
         // Its own address - answered at once, inside the device ("time<1ms")
         if (IpHandler.IsOwnAddress(Device.Interfaces, Target))
         {
-            _lines.Add($"Pinging {Target}:");
+            _lines.Add(heading);
             for (var sequence = 1; sequence <= _count; sequence++)
             {
                 Sent++;
@@ -117,11 +177,21 @@ public sealed class PingSession
             return;
         }
 
-        // Can it reach the target at all? (throws with the reason - then nothing was written and nothing was sent)
-        _ip.Arp.ResolveNextHop(Device.Interfaces, Target);
+        // Can it reach the target at all? A ping by address throws with the reason (nothing was written or sent);
+        // a ping by name writes it ("when" = catch it only in that case)
+        try
+        {
+            _ip.Arp.ResolveNextHop(Device.Interfaces, Target);
+        }
+        catch (DomainException ex) when (!throwWhenUnreachable)
+        {
+            _lines.Add(heading);
+            _lines.Add($"Could not send: {ex.Message}");
+            Finish();
+            return;
+        }
 
-        _sender = sender;
-        _lines.Add($"Pinging {Target}:");
+        _lines.Add(heading);
         _ip.EchoReplyReceived += OnEchoReply;   // listen for the answers
         _ip.IcmpErrorReceived += OnIcmpError;   // step 21: and for "a router could not pass it on"
         SendNext(now);
@@ -135,6 +205,14 @@ public sealed class PingSession
     {
         if (IsFinished || _sender is null)
             return;   // not started, or already done
+
+        // Step 24: a ping by name still waiting for its DNS answer - go on once it is in
+        if (!_begun)
+        {
+            if (_lookup is { IsDone: true })
+                BeginPinging(now, throwWhenUnreachable: false);
+            return;
+        }
 
         // "is { } sentAt" = an attempt is waiting - keep its send time in "sentAt"
         if (_waitingSince is { } sentAt)
@@ -255,6 +333,10 @@ public sealed class PingSession
 
         var lost = Sent - Received;
         var lossPercent = Sent == 0 ? 0 : lost * 100 / Sent;   // whole percent, like Windows
+        // Step 24: nothing was sent (a name that was not found) -> no summary, like Windows
+        if (Sent == 0)
+            return;
+
         _lines.Add($"Packets: Sent = {Sent}, Received = {Received}, Lost = {lost} ({lossPercent}% loss)");
 
         // The round-trip times - only when at least one answer came

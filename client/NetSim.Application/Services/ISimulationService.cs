@@ -5,6 +5,7 @@ using NetSim.Core.Devices;         // NetworkDevice, Switch, IArpDevice (step 19
 using NetSim.Core.Networking;      // IPv4Address (step 19)
 using NetSim.Core.Simulation;      // MacTableEntry (step 18), ArpCacheEntry (step 19)
 using NetSim.Core.Dhcp;            // DhcpBinding (step 23)
+using NetSim.Core.Dns;             // DnsCacheEntry (step 24)
 
 namespace NetSim.Application.Services;   // the "address" of this file: the Services part of the Application layer
 
@@ -128,4 +129,35 @@ public interface ISimulationService
     // Precondition:  receives router (not null).
     // Postcondition: returns them, sorted by address.
     IReadOnlyList<DhcpBinding> GetDhcpBindings(Router router);
+
+    // ----- DNS (step 24) -----
+
+    // Purpose:       A PC, laptop or server pings a NAME (e.g. grades.school): first its DNS client finds the address
+    //                (its DNS cache, or a question to its DNS server), then the ping goes to that address.
+    // Precondition:  receives device - a device of the open network; name - as typed.
+    // Postcondition: returns success (the ping started - its lines appear as it goes on, the first one is "Looking up
+    //                ... (DNS)" when the server is asked), or failure + why (not in the open network, not a PC / laptop /
+    //                server, not a valid name, a ping of this device still runs).
+    OperationResult StartPingByName(NetworkDevice device, string name);
+
+    // Purpose:       Looks a name up only (no ping) - the "Find address (DNS)" box, like "nslookup".
+    // Precondition:  receives device; name.
+    // Postcondition: returns success (the lookup started - GetLookupStatus shows how it goes) or failure + why.
+    OperationResult LookUpName(NetworkDevice device, string name);
+
+    // Purpose:       Says how the device's last "Find address (DNS)" went.
+    // Precondition:  receives device.
+    // Postcondition: returns e.g. "grades.school is 192.168.10.50 (answered by DNS server 192.168.10.50).", or null
+    //                when it did not look anything up yet.
+    string? GetLookupStatus(NetworkDevice device);
+
+    // Purpose:       Gives the answers a device's DNS client remembers (its DNS cache) that are still valid.
+    // Precondition:  receives device.
+    // Postcondition: returns them sorted by name - empty for a device without a DNS client.
+    IReadOnlyList<DnsCacheEntry> GetDnsCache(NetworkDevice device);
+
+    // Purpose:       Empties a device's DNS cache (the "Clear" button - like "ipconfig /flushdns").
+    // Precondition:  receives device.
+    // Postcondition: returns nothing - the next lookup asks the DNS server.
+    void ClearDnsCache(NetworkDevice device);
 }

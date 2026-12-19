@@ -7,11 +7,13 @@ using CommunityToolkit.Mvvm.ComponentModel; // brings in [ObservableProperty] - 
 using CommunityToolkit.Mvvm.Input;         // brings in [RelayCommand] - turns a method into a Command a button can call
 using NetSim.Application.Canvas;           // brings in ICanvasItemsState - tells us when devices are moved / renamed / removed
 using NetSim.Application.Services;         // brings in IDeviceService (rename) and IConnectionService (tells us when cables change)
+using NetSim.Application.Common;           // brings in OperationResult - a "success / failure + why" answer (step 24)
 using NetSim.Application.State;            // brings in IApplicationState - the open network
 using NetSim.Core.Devices;                 // brings in NetworkDevice and DeviceTypeRegistry (the kinds' screen names)
 using NetSim.Core.Networking;              // brings in NetworkInterface and InterfaceType (step 10)
 using NetSim.Core.Routing;                 // brings in RouteKind - connected or static (step 21)
 using NetSim.Core.Switching;               // brings in SwitchPortMode, VlanIds - Access / Trunk, VLAN numbers (step 22)
+using NetSim.Core.Dns;                     // brings in DnsName (step 24)
 using NetSim.UI.Common;                    // brings in ViewModelBase - the base class of every screen part
 
 namespace NetSim.UI.ViewModels;   // the "address" of this file: the ViewModels part of the UI layer
@@ -88,6 +90,10 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
 
     [ObservableProperty]
     private string _defaultGatewayInput = string.Empty;   // e.g. "192.168.1.1", or empty for "no gateway"
+
+    // Step 24: the "DNS Server" box of IP SETTINGS (end devices) - e.g. "192.168.10.50", or empty for "none"
+    [ObservableProperty]
+    private string _dnsServerInput = string.Empty;
 
     // Why the IP settings were refused (e.g. "The default gateway ... is not in this port's network"), or null
     [ObservableProperty]
@@ -242,6 +248,32 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
     // Why adding (or removing) a pool was refused, or null
     [ObservableProperty]
     private string? _dhcpPoolError;
+
+    // ----- DNS (step 24) - the DNS client of a PC / laptop / server, and the DNS server of a Server -----
+
+    // Does the shown device look names up (a PC, laptop or server)? true = the DNS section is visible
+    [ObservableProperty]
+    private bool _hasDnsClient;
+
+    // The "Find address (DNS)" box, how the last lookup went, and why it was refused
+    [ObservableProperty] private string _lookupNameInput = string.Empty;
+    [ObservableProperty] private string? _lookupStatusText;
+    [ObservableProperty] private string? _lookupError;
+
+    // The DNS cache's lines, and whether there are any
+    public ObservableCollection<DnsCacheRow> DnsCacheRows { get; } = [];
+    [ObservableProperty] private bool _hasDnsCacheRows;
+
+    // Is the shown device a Server? true = the DNS SERVER section is visible
+    [ObservableProperty]
+    private bool _isServerDevice;
+
+    // The Server's records, and the boxes of "Add record" ("Remember for" in seconds - 300 = 5 minutes)
+    public ObservableCollection<DnsRecordRow> DnsRecordRows { get; } = [];
+    [ObservableProperty] private string _recordNameInput = string.Empty;
+    [ObservableProperty] private string _recordAddressInput = string.Empty;
+    [ObservableProperty] private string _recordRememberInput = "300";
+    [ObservableProperty] private string? _dnsRecordError;
 
     // ----- SUBINTERFACES (step 22.2) - shown for a router -----
 
@@ -478,6 +510,23 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
             }
         }
 
+        // Step 24: on an end device - its DNS server (empty box = none). Like the gateway: the address IS saved already
+        if (UsesDefaultGateway)
+        {
+            if (!TryParseOptionalAddress(DnsServerInput, out var dns))
+            {
+                AddressError = "The address was saved, but the DNS server must be an IP address, e.g. 192.168.10.50 - or empty.";
+                return;
+            }
+
+            result = _deviceService.SetInterfaceDnsServer(port.Interface, dns);
+            if (!result.IsSuccess)
+            {
+                AddressError = $"The address was saved, but not the DNS server: {result.ErrorMessage}";
+                return;
+            }
+        }
+
         // ----- 3. Everything was saved - show the values exactly as saved (e.g. "192.168.001.010" -> "192.168.1.10") -----
         FillIPv4Inputs();   // also clears AddressError
     }
@@ -497,6 +546,10 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
 
         // The service removes the address AND the gateway (part 10.4), marks "unsaved" and rings InterfacesChanged
         var result = _deviceService.ClearInterfaceIPv4Configuration(port.Interface);
+
+        // Step 24: and the typed DNS server, on an end device
+        if (result.IsSuccess && UsesDefaultGateway)
+            result = _deviceService.SetInterfaceDnsServer(port.Interface, null);
 
         if (result.IsSuccess)
         {
@@ -577,6 +630,7 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         ShowArpSection();        // step 19
         ShowPingSection();       // step 20
         ShowRoutingSection();    // step 21
+        ShowDnsSections();       // step 24
 
         // "||" = OR: a section is shown -> refresh it every half second; none -> no need for the timer
         if (IsSwitch || HasArp || HasPing || IsRouter)
@@ -597,6 +651,7 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         RefreshRoutingTable();   // step 21: connected lines come and go with the cables
         RefreshDhcpClient();     // step 23: a DHCP client may have set / taken off an address
         RefreshDhcpServer();     // step 23: the router's leases
+        RefreshDns();            // step 24: the last lookup, the DNS cache, a Server's records
     }
 
     // ----- The MAC address table (step 18) -----
@@ -856,15 +911,22 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         if (_device is null)
             return;
 
-        // Is the typed text an IP address? "out var target" = the address, when it is one
-        if (!IPv4Address.TryParse(PingTargetInput, out var target))
+        // An IP address -> a ping by address. Step 24: otherwise a NAME (e.g. grades.school) -> a ping by name: the
+        // device's DNS client finds the address first. "? :" = which of the two the service is asked for
+        OperationResult result;
+        if (IPv4Address.TryParse(PingTargetInput, out var target))
         {
-            PingError = "Type an IP address as four numbers from 0 to 255 with dots, e.g. 192.168.1.20.";
+            result = _simulation.StartPing(_device, target);
+        }
+        else if (DnsName.TryNormalize(PingTargetInput, out var name))
+        {
+            result = _simulation.StartPingByName(_device, name);
+        }
+        else
+        {
+            PingError = "Type an IP address (e.g. 192.168.1.20) or a name (e.g. grades.school).";
             return;
         }
-
-        // The service checks everything and starts the ping
-        var result = _simulation.StartPing(_device, target);
 
         // "? :" = success -> no error; failure -> the reason
         PingError = result.IsSuccess ? null : result.ErrorMessage;
@@ -934,6 +996,157 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
 
         // "? :" = success -> no error; failure -> the reason
         VlanError = result.IsSuccess ? null : result.ErrorMessage;
+    }
+
+    // ----- DNS (step 24) -----
+
+    // Purpose:       Shows or hides the DNS section (PC, laptop, server) and the DNS SERVER section (Server).
+    // Precondition:  receives nothing (uses the shown device).
+    // Postcondition: returns nothing - each section is visible and filled, or hidden and empty; the boxes start fresh.
+    private void ShowDnsSections()
+    {
+        LookupNameInput = string.Empty;
+        LookupError = null;
+        DnsRecordError = null;
+        RecordNameInput = string.Empty;
+        RecordAddressInput = string.Empty;
+        RecordRememberInput = "300";
+
+        HasDnsClient = _device is EndDevice;
+        IsServerDevice = _device is Server;
+
+        if (!HasDnsClient)
+        {
+            DnsCacheRows.Clear();
+            HasDnsCacheRows = false;
+            LookupStatusText = null;
+        }
+
+        if (!IsServerDevice)
+            DnsRecordRows.Clear();
+
+        RefreshDns();
+    }
+
+    // Purpose:       Every half second (the timer): the last lookup's result, the DNS cache, and a Server's records.
+    // Precondition:  receives nothing. On the UI thread.
+    // Postcondition: returns nothing - the DNS sections show what is true now (nothing is rebuilt when unchanged).
+    private void RefreshDns()
+    {
+        if (_device is not EndDevice endDevice)
+            return;
+
+        var now = _simulation.SimulationTime;
+        LookupStatusText = _simulation.GetLookupStatus(endDevice);
+
+        // The cache: "name -> address", and "forgotten in ... s"
+        var cache = _simulation.GetDnsCache(endDevice).Select(e => new DnsCacheRow(
+                e.Name, e.Address.ToString(), $"forgotten in {Math.Max(0, (long)(e.ExpiresAt - now).TotalSeconds)} s"))
+            .ToList();
+        if (!cache.SequenceEqual(DnsCacheRows))
+        {
+            DnsCacheRows.Clear();
+            foreach (var row in cache)
+                DnsCacheRows.Add(row);
+        }
+
+        HasDnsCacheRows = DnsCacheRows.Count > 0;
+
+        // A Server: its records
+        if (endDevice is Server server)
+        {
+            var records = server.DnsServer.Records.Select(r => new DnsRecordRow(
+                    r.Name, r.Address.ToString(), $"remembered for {(long)r.RememberFor.TotalSeconds} s"))
+                .ToList();
+            if (!records.SequenceEqual(DnsRecordRows))
+            {
+                DnsRecordRows.Clear();
+                foreach (var row in records)
+                    DnsRecordRows.Add(row);
+            }
+        }
+    }
+
+    // Purpose:       The "Find address (DNS)" button - looks the typed name up (no ping), like "nslookup".
+    // Precondition:  receives nothing (uses LookupNameInput).
+    // Postcondition: returns nothing - the lookup started (LookupStatusText shows how it goes), or LookupError says why not.
+    // [RelayCommand] = CommunityToolkit makes "LookUpNameCommand", which the button calls
+    [RelayCommand]
+    private void LookUpName()
+    {
+        if (_device is null)
+            return;
+
+        var result = _simulation.LookUpName(_device, LookupNameInput);
+        LookupError = result.IsSuccess ? null : result.ErrorMessage;
+        RefreshDns();
+    }
+
+    // Purpose:       The DNS section's "Clear" button - forgets every remembered answer (like "ipconfig /flushdns").
+    // Precondition:  receives nothing.
+    // Postcondition: returns nothing - the cache is empty.
+    // [RelayCommand] = CommunityToolkit makes "ClearDnsCacheCommand"
+    [RelayCommand]
+    private void ClearDnsCache()
+    {
+        if (_device is null)
+            return;
+
+        _simulation.ClearDnsCache(_device);
+        RefreshDns();
+    }
+
+    // Purpose:       The DNS SERVER "Add record" button - adds the typed record to the shown Server.
+    // Precondition:  receives nothing (uses the record boxes). A Server should be shown.
+    // Postcondition: returns nothing - the record is answered from now on (the boxes are empty again), or
+    //                DnsRecordError says why not.
+    // [RelayCommand] = CommunityToolkit makes "AddDnsRecordCommand"
+    [RelayCommand]
+    private void AddDnsRecord()
+    {
+        if (_device is not Server server)
+            return;
+
+        if (!IPv4Address.TryParse(RecordAddressInput, out var address))
+        {
+            DnsRecordError = "Type the address the name belongs to, e.g. 192.168.10.50.";
+            return;
+        }
+
+        if (!int.TryParse(RecordRememberInput.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var seconds))
+        {
+            DnsRecordError = "Type \"Remember for\" in whole seconds, e.g. 300 (five minutes).";
+            return;
+        }
+
+        // The service checks the rest (a valid name, one device's address, 10 s - 1 day, not twice, not too many)
+        var result = _deviceService.AddDnsRecord(server, RecordNameInput, address, TimeSpan.FromSeconds(seconds));
+        if (!result.IsSuccess)
+        {
+            DnsRecordError = result.ErrorMessage;
+            return;
+        }
+
+        DnsRecordError = null;
+        RecordNameInput = string.Empty;
+        RecordAddressInput = string.Empty;
+        RecordRememberInput = "300";
+        RefreshDns();
+    }
+
+    // Purpose:       A record row's "Remove" button - removes that record from the shown Server.
+    // Precondition:  receives row - the row whose button was pressed (CommandParameter).
+    // Postcondition: returns nothing - the record is gone, or DnsRecordError says why not.
+    // [RelayCommand] on a method WITH a parameter = "RemoveDnsRecordCommand", and the row arrives as "row"
+    [RelayCommand]
+    private void RemoveDnsRecord(DnsRecordRow? row)
+    {
+        if (row is null || _device is not Server server)
+            return;
+
+        var result = _deviceService.RemoveDnsRecord(server, row.Name);
+        DnsRecordError = result.IsSuccess ? null : result.ErrorMessage;
+        RefreshDns();
     }
 
     // ----- DHCP (step 23) -----
@@ -1466,6 +1679,10 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         AddressInput = networkInterface?.IPv4Configuration?.Address.ToString() ?? string.Empty;
         SubnetMaskInput = networkInterface?.IPv4Configuration?.SubnetMask.ToString() ?? string.Empty;
         DefaultGatewayInput = networkInterface?.IPv4DefaultGateway?.ToString() ?? string.Empty;
+        // Step 24: the port's DNS server (typed, or from DHCP) - only end devices have one
+        DnsServerInput = _device is EndDevice endDevice && networkInterface is not null
+            ? endDevice.Dns.ServerOf(networkInterface)?.ToString() ?? string.Empty
+            : string.Empty;
 
         AddressError = null;   // a new port - no old error
 
