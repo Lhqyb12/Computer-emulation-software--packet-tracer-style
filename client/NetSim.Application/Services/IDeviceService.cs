@@ -197,4 +197,18 @@ public interface IDeviceService
     // Precondition:  receives server - a Server of the open network; name.
     // Postcondition: returns success (gone, the project is marked "unsaved") or failure + why (NotFound: no such record).
     OperationResult RemoveDnsRecord(Server server, string name);
+
+    // ----- Web server (step 25) -----
+
+    // Purpose:       Adds a page to a Server's web server.
+    // Precondition:  receives server - a Server of the open network; path - e.g. "/grades"; text - the page's text.
+    // Postcondition: returns an OperationResult: success (browsers get it from now on, the project is marked
+    //                "unsaved"), or failure + why (ValidationError: a bad path / text, the path already has a page, too
+    //                many pages).
+    OperationResult AddWebPage(Server server, string path, string text);
+
+    // Purpose:       Removes a page from a Server's web server.
+    // Precondition:  receives server - a Server of the open network; path.
+    // Postcondition: returns success (gone, the project is marked "unsaved") or failure + why (NotFound: no such page).
+    OperationResult RemoveWebPage(Server server, string path);
 }

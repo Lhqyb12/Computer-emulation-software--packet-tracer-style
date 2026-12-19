@@ -10,6 +10,7 @@ using NetSim.Core.Routing;           // brings in RouteEntry and StaticRoute - a
 using NetSim.Core.Switching;         // brings in SwitchPortMode, SwitchPortVlanSettings, AllowedVlans (step 22)
 using NetSim.Core.Dhcp;              // brings in DhcpPool (step 23)
 using NetSim.Core.Dns;               // brings in DnsRecord (step 24)
+using NetSim.Core.Web;               // brings in WebPage (step 25)
 using System.Collections.Generic;    // brings in IReadOnlyList (step 21)
 using NetSim.Core.Topology;          // brings in Network - all the devices and cables of the project
 
@@ -664,6 +665,57 @@ public sealed class DeviceService : IDeviceService
         if (!server.DnsServer.RemoveRecord(name))
         {
             return OperationResult.Failure(OperationErrorType.NotFound, $"There is no record for {name}.");
+        }
+
+        _applicationState.MarkCurrentProjectDirty();
+        return OperationResult.Success();
+    }
+
+    // ----- Web server (step 25) -----
+
+    // Purpose:       Adds a page to a Server's web server (see IDeviceService).
+    // Precondition:  receives server - a Server of the open network; path; text.
+    // Postcondition: returns success (the project is marked "unsaved") or failure + why.
+    public OperationResult AddWebPage(Server server, string path, string text)
+    {
+        ArgumentNullException.ThrowIfNull(server);   // null is not allowed
+
+        var failure = CheckDeviceInOpenNetwork(server, out _);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        // "try" = Core refuses a bad page (WebPage.Create) or a second one / too many (AddPage) with a DomainException
+        try
+        {
+            server.WebServer.AddPage(WebPage.Create(path, text));
+        }
+        catch (DomainException ex)
+        {
+            return OperationResult.Failure(OperationErrorType.ValidationError, ex.Message);
+        }
+
+        _applicationState.MarkCurrentProjectDirty();   // the pages are saved with the project
+        return OperationResult.Success();
+    }
+
+    // Purpose:       Removes a page from a Server's web server (see IDeviceService).
+    // Precondition:  receives server; path.
+    // Postcondition: returns success (the project is marked "unsaved") or failure + why.
+    public OperationResult RemoveWebPage(Server server, string path)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+
+        var failure = CheckDeviceInOpenNetwork(server, out _);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        if (!server.WebServer.RemovePage(path))
+        {
+            return OperationResult.Failure(OperationErrorType.NotFound, $"There is no page {path}.");
         }
 
         _applicationState.MarkCurrentProjectDirty();

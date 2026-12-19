@@ -9,6 +9,7 @@ using NetSim.Core.Networking;      // MacAddress
 using NetSim.Core.Simulation;      // SimulationEngine, EthernetFrame, TestPayload, SimulationEventArgs, MacTableEntry, PingSession
 using NetSim.Core.Dhcp;            // DhcpBinding (step 23)
 using NetSim.Core.Dns;             // DnsLookup, DnsName, DnsCacheEntry (step 24)
+using NetSim.Core.Tcp;             // TcpConnection (step 25)
 
 namespace NetSim.Application.Services;   // the "address" of this file: the Services part of the Application layer
 
@@ -448,6 +449,58 @@ public sealed class SimulationService : ISimulationService, IDisposable
         return null;
     }
 
+    // ----- Web (step 25) -----
+
+    // Purpose:       A device opens a web page (see ISimulationService).
+    // Precondition:  receives device - a device of the open network (not null); address. On the UI thread.
+    // Postcondition: returns success (it started) or failure + why.
+    public OperationResult OpenWebPage(NetworkDevice device, string address)
+    {
+        ArgumentNullException.ThrowIfNull(device);   // null is not allowed
+
+        if (_applicationState.CurrentNetwork is not { } network || !network.ContainsDevice(device))
+            return OperationResult.Failure(OperationErrorType.InvalidState, "This device is not in the open network.");
+
+        if (device is not EndDevice endDevice)
+            return OperationResult.Failure(OperationErrorType.InvalidState, $"{device.Name} has no web browser - only PCs, laptops and servers do.");
+
+        // "try" = the browser refuses a bad address, or a second page while one is opening, with a DomainException
+        try
+        {
+            endDevice.Browser.Browse(address, device.Interfaces, _engine.SimulationTime, _engine);
+        }
+        catch (DomainException ex)
+        {
+            return OperationResult.Failure(OperationErrorType.ValidationError, ex.Message);
+        }
+
+        ActivityReported?.Invoke(this, $"{device.Name} opens {endDevice.Browser.Address}");
+        return OperationResult.Success();
+    }
+
+    // Purpose:       The browser's lines (see ISimulationService).
+    // Precondition:  receives device.
+    // Postcondition: returns a copy of them, or an empty list.
+    public IReadOnlyList<string> GetBrowserLines(NetworkDevice device) =>
+        device is EndDevice endDevice ? endDevice.Browser.Lines.ToList() : [];
+
+    // Purpose:       The last page's text (see ISimulationService).
+    // Precondition:  receives device.
+    // Postcondition: returns it, or null.
+    public string? GetBrowserPage(NetworkDevice device) =>
+        device is EndDevice endDevice ? endDevice.Browser.PageText : null;
+
+    // Purpose:       Is a page still opening (see ISimulationService)?
+    // Precondition:  receives device.
+    // Postcondition: returns true while it is.
+    public bool IsBrowsing(NetworkDevice device) => device is EndDevice { Browser.IsBusy: true };
+
+    // Purpose:       The device's TCP connections (see ISimulationService).
+    // Precondition:  receives device.
+    // Postcondition: returns them, or an empty list.
+    public IReadOnlyList<TcpConnection> GetTcpConnections(NetworkDevice device) =>
+        device is IIpDevice ipDevice ? ipDevice.Ip.Tcp.Connections : [];
+
     // Purpose:       Stops listening (called by the DI scope on sign-out).
     // Precondition:  receives nothing.
     // Postcondition: returns nothing - no more events from the engine or the state reach this service.
@@ -524,6 +577,14 @@ public sealed class SimulationService : ISimulationService, IDisposable
             // Step 24: and every DNS question that waited too long fails
             foreach (var endDevice in network.Devices.OfType<EndDevice>())
                 endDevice.Dns.OnTick(now);
+
+            // Step 25: every TCP connection sends again what was not acknowledged (or gives up), and every browser goes
+            // on once its DNS answer came
+            foreach (var endDevice in network.Devices.OfType<EndDevice>())
+            {
+                endDevice.Ip.Tcp.OnTick(now, _engine);
+                endDevice.Browser.OnTick(now, _engine);
+            }
         }
     }
 

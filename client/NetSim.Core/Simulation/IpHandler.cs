@@ -1,5 +1,6 @@
 using NetSim.Core.Common.Exceptions;   // DomainException
 using NetSim.Core.Networking;          // NetworkInterface, IPv4Address, MacAddress
+using NetSim.Core.Tcp;                 // TcpHandler, TcpSegment (step 25)
 
 namespace NetSim.Core.Simulation;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
 
@@ -44,7 +45,12 @@ public sealed class IpHandler
         ArgumentOutOfRangeException.ThrowIfGreaterThan(initialTtl, Ipv4Packet.MaxTtl);    // above 255 does not fit
         InitialTtl = initialTtl;
         Arp = new ArpHandler(resolver);   // the ARP code decides "where first" with the same rule
+        Tcp = new TcpHandler(this);       // step 25: the TCP code sends its segments through this IP code
     }
+
+    // Step 25: the device's TCP code - its connections, and the programs that wait for calls (e.g. a web server on 80).
+    // 🧩 Composition - the IP code HAS a TcpHandler (every device that speaks IP answers TCP, even if only with RST)
+    public TcpHandler Tcp { get; }
 
     // The device's ARP code and ARP table - the IP code HAS it (it needs it before every letter)
     public ArpHandler Arp { get; }
@@ -284,6 +290,21 @@ public sealed class IpHandler
                 context.Drop(inPort, frame, $"no program listens on UDP port {datagram.DestinationPort} here");
             }
 
+            return true;
+        }
+
+        // Step 25: a TCP segment - for the device's TCP code (its connection, a listening program, or RST). A TCP segment
+        // to "everyone" makes no sense (a connection is between two devices) - it is dropped
+        if (packet.Payload is TcpSegment segment)
+        {
+            if (packet.Destination.IsLimitedBroadcast)
+            {
+                context.Drop(inPort, frame, "a TCP segment can't be sent to everyone");
+                return true;
+            }
+
+            context.Accept(inPort, frame);
+            Tcp.Receive(inPort, packet, segment, context);
             return true;
         }
 

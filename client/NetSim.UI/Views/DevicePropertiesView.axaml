@@ -180,6 +180,57 @@
             </StackPanel>
           </Border>
 
+          <!-- ===== Section: WEB SERVER (step 25) - the Server's pages, sent to browsers on TCP port 80 =====
+               IsVisible = IsServerDevice: shown only for a Server -->
+          <TextBlock Text="WEB SERVER" Classes="Label" IsVisible="{Binding IsServerDevice}" />
+          <Border Classes="GroupContainer" IsVisible="{Binding IsServerDevice}">
+            <StackPanel Spacing="{DynamicResource Space.SM}">
+
+              <!-- The pages: the path, the start of the text under it, and Edit / Remove -->
+              <ItemsControl ItemsSource="{Binding WebPageRows}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <StackPanel Spacing="6" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="vm:WebPageRow">
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                      <StackPanel Grid.Column="0" Spacing="0">
+                        <TextBlock Text="{Binding Path}" Classes="Caption" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding PreviewText}" Classes="Caption" TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+                      <Button Grid.Column="1" Content="Edit" Classes="Secondary" VerticalAlignment="Center"
+                              Command="{Binding $parent[ItemsControl].((vm:DevicePropertiesViewModel)DataContext).CopyWebPageCommand}"
+                              CommandParameter="{Binding}"
+                              ToolTip.Tip="Put this page in the boxes below - remove it, change it, and add it again" />
+                      <Button Grid.Column="2" Content="Remove" Classes="Secondary" VerticalAlignment="Center"
+                              Command="{Binding $parent[ItemsControl].((vm:DevicePropertiesViewModel)DataContext).RemoveWebPageCommand}"
+                              CommandParameter="{Binding}" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+
+              <!-- Add a page: its path, and its text (several lines) -->
+              <TextBlock Text="Add a page" Classes="Label" />
+              <TextBox Text="{Binding PagePathInput, Mode=TwoWay}" PlaceholderText="Path, e.g. /grades" MaxLength="64" />
+              <TextBox Text="{Binding PageTextInput, Mode=TwoWay}" PlaceholderText="The page's text (up to 2,000 characters)"
+                       MaxLength="2000" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="70" MaxHeight="160" />
+              <Button Content="Add page" Classes="Primary" HorizontalAlignment="Right" Command="{Binding AddWebPageCommand}"
+                      ToolTip.Tip="Browsers that ask for this path get this text" />
+
+              <Border Classes="Notification Error"
+                      IsVisible="{Binding WebPageError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock Text="{Binding WebPageError}" Classes="Body" TextWrapping="Wrap" />
+              </Border>
+
+              <TextBlock Text="The web server waits on TCP port 80. A browser types http://this-server's-address-or-name/path - a path with no page gets 404 Not Found."
+                         Classes="Caption" TextWrapping="Wrap" />
+
+            </StackPanel>
+          </Border>
+
           <!-- ===== Section: SUBINTERFACES (step 22.2) - "router on a stick": virtual ports, one per VLAN, on one trunk cable =====
                IsVisible = IsRouter: shown only for a router -->
           <TextBlock Text="SUBINTERFACES" Classes="Label" IsVisible="{Binding IsRouter}" />
@@ -467,6 +518,65 @@
 
               <Button Content="Clear" Classes="Secondary" HorizontalAlignment="Right" Command="{Binding ClearDnsCacheCommand}"
                       ToolTip.Tip="Forget every remembered answer - like ipconfig /flushdns" />
+
+            </StackPanel>
+          </Border>
+
+          <!-- ===== Section: WEB BROWSER (step 25) - open a page: DNS, TCP (SYN, SYN-ACK, ACK), HTTP, FIN =====
+               IsVisible = HasWebBrowser: a PC, laptop or server -->
+          <TextBlock Text="WEB BROWSER" Classes="Label" IsVisible="{Binding HasWebBrowser}" />
+          <Border Classes="GroupContainer" IsVisible="{Binding HasWebBrowser}">
+            <StackPanel Spacing="{DynamicResource Space.SM}">
+
+              <!-- The address, and Go. "!IsBrowsing" = the button is off while a page of this device is still opening -->
+              <TextBlock Text="Address" Classes="Label" />
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox Grid.Column="0" Text="{Binding BrowserAddressInput, Mode=TwoWay}" PlaceholderText="e.g. http://grades.school/grades"
+                         MaxLength="330"
+                         Classes.Error="{Binding BrowserError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <Button Grid.Column="1" Content="Go" Classes="Primary" Command="{Binding OpenWebPageCommand}"
+                        IsEnabled="{Binding !IsBrowsing}"
+                        ToolTip.Tip="Open the page: DNS for a name, a TCP connection to port 80, then GET" />
+              </Grid>
+
+              <Border Classes="Notification Error"
+                      IsVisible="{Binding BrowserError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock Text="{Binding BrowserError}" Classes="Body" TextWrapping="Wrap" />
+              </Border>
+
+              <!-- What happened, step by step, in a fixed-width font like a command window -->
+              <Border Classes="GroupContainer" IsVisible="{Binding HasBrowserOutput}">
+                <SelectableTextBlock Text="{Binding BrowserOutput}" Classes="Caption" TextWrapping="Wrap"
+                                     FontFamily="Cascadia Mono, Consolas, Courier New, monospace" />
+              </Border>
+
+              <!-- The page that arrived -->
+              <TextBlock Text="Page" Classes="Label" IsVisible="{Binding HasBrowserPage}" />
+              <Border Classes="GroupContainer" IsVisible="{Binding HasBrowserPage}">
+                <SelectableTextBlock Text="{Binding BrowserPageText}" Classes="Body" TextWrapping="Wrap" />
+              </Border>
+
+              <!-- The device's TCP connections, like "netstat" -->
+              <TextBlock Text="TCP connections" Classes="Label" />
+              <ItemsControl ItemsSource="{Binding TcpConnectionRows}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <StackPanel Spacing="4" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="vm:TcpConnectionRow">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                      <TextBlock Grid.Column="0" Text="{Binding EndpointsText}" Classes="Caption" TextWrapping="Wrap" />
+                      <TextBlock Grid.Column="1" Text="{Binding StateText}" Classes="Caption" FontWeight="SemiBold" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBlock Text="No open connections." Classes="Caption" IsVisible="{Binding !HasTcpConnectionRows}" />
+
+              <TextBlock Text="TCP = a phone call: SYN, SYN-ACK, ACK to open; every part acknowledged (ACK) and sent again after 3 s without one; FIN from each side to close."
+                         Classes="Caption" TextWrapping="Wrap" />
 
             </StackPanel>
           </Border>

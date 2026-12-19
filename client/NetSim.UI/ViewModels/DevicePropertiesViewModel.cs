@@ -275,6 +275,34 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
     [ObservableProperty] private string _recordRememberInput = "300";
     [ObservableProperty] private string? _dnsRecordError;
 
+    // ----- WEB (step 25) - the browser and TCP connections of a PC / laptop / server, and the web server of a Server -----
+
+    // Does the shown device have a web browser (a PC, laptop or server)? true = the WEB BROWSER section is visible
+    [ObservableProperty]
+    private bool _hasWebBrowser;
+
+    // The address box, why "Go" was refused, what the browser wrote, and the page that arrived
+    [ObservableProperty] private string _browserAddressInput = "http://";
+    [ObservableProperty] private string? _browserError;
+    [ObservableProperty] private string _browserOutput = string.Empty;
+    [ObservableProperty] private bool _hasBrowserOutput;
+    [ObservableProperty] private string? _browserPageText;
+    [ObservableProperty] private bool _hasBrowserPage;
+
+    // Is a page of the shown device still opening? true = the Go button is off until it ends
+    [ObservableProperty]
+    private bool _isBrowsing;
+
+    // The device's TCP connections (like "netstat"), and whether there are any
+    public ObservableCollection<TcpConnectionRow> TcpConnectionRows { get; } = [];
+    [ObservableProperty] private bool _hasTcpConnectionRows;
+
+    // The Server's pages, and the boxes of "Add page"
+    public ObservableCollection<WebPageRow> WebPageRows { get; } = [];
+    [ObservableProperty] private string _pagePathInput = "/";
+    [ObservableProperty] private string _pageTextInput = string.Empty;
+    [ObservableProperty] private string? _webPageError;
+
     // ----- SUBINTERFACES (step 22.2) - shown for a router -----
 
     // The router's physical Ethernet ports - the ones a subinterface can be added to. Filled by LoadInterfaces
@@ -631,6 +659,7 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         ShowPingSection();       // step 20
         ShowRoutingSection();    // step 21
         ShowDnsSections();       // step 24
+        ShowWebSections();       // step 25
 
         // "||" = OR: a section is shown -> refresh it every half second; none -> no need for the timer
         if (IsSwitch || HasArp || HasPing || IsRouter)
@@ -652,6 +681,7 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         RefreshDhcpClient();     // step 23: a DHCP client may have set / taken off an address
         RefreshDhcpServer();     // step 23: the router's leases
         RefreshDns();            // step 24: the last lookup, the DNS cache, a Server's records
+        RefreshWeb();            // step 25: the browser's lines and page, the TCP connections, a Server's pages
     }
 
     // ----- The MAC address table (step 18) -----
@@ -1147,6 +1177,164 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         var result = _deviceService.RemoveDnsRecord(server, row.Name);
         DnsRecordError = result.IsSuccess ? null : result.ErrorMessage;
         RefreshDns();
+    }
+
+    // ----- Web (step 25) -----
+
+    // Purpose:       Shows or hides the WEB BROWSER section (PC, laptop, server) and fills the WEB SERVER section (Server -
+    //                shown with IsServerDevice).
+    // Precondition:  receives nothing (uses the shown device).
+    // Postcondition: returns nothing - each section is filled, or emptied; the boxes start fresh.
+    private void ShowWebSections()
+    {
+        BrowserError = null;
+        WebPageError = null;
+        PagePathInput = "/";
+        PageTextInput = string.Empty;
+
+        HasWebBrowser = _device is EndDevice;
+
+        // The address box: the device's last address, or "http://" to start typing
+        BrowserAddressInput = _device is EndDevice { Browser.Address.Length: > 0 } endDevice
+            ? endDevice.Browser.Address
+            : "http://";
+
+        if (!HasWebBrowser)
+        {
+            BrowserOutput = string.Empty;
+            HasBrowserOutput = false;
+            BrowserPageText = null;
+            HasBrowserPage = false;
+            IsBrowsing = false;
+            TcpConnectionRows.Clear();
+            HasTcpConnectionRows = false;
+        }
+
+        if (_device is not Server)
+            WebPageRows.Clear();
+
+        RefreshWeb();
+    }
+
+    // Purpose:       Every half second (the timer): the browser's lines and page, the TCP connections, a Server's pages.
+    // Precondition:  receives nothing. On the UI thread.
+    // Postcondition: returns nothing - the WEB sections show what is true now (lists are rebuilt only when changed).
+    private void RefreshWeb()
+    {
+        if (_device is not EndDevice endDevice)
+            return;
+
+        // The browser
+        BrowserOutput = string.Join(Environment.NewLine, _simulation.GetBrowserLines(endDevice));
+        HasBrowserOutput = BrowserOutput.Length > 0;
+        BrowserPageText = _simulation.GetBrowserPage(endDevice);
+        HasBrowserPage = BrowserPageText is not null;
+        IsBrowsing = _simulation.IsBrowsing(endDevice);
+
+        // The TCP connections: "our address:port -> its address:port", and the state
+        var connections = _simulation.GetTcpConnections(endDevice)
+            .Select(c => new TcpConnectionRow($"{c.LocalAddress}:{c.LocalPort} -> {c.RemoteAddress}:{c.RemotePort}", c.State.ToString()))
+            .ToList();
+        if (!connections.SequenceEqual(TcpConnectionRows))
+        {
+            TcpConnectionRows.Clear();
+            foreach (var row in connections)
+                TcpConnectionRows.Add(row);
+        }
+
+        HasTcpConnectionRows = TcpConnectionRows.Count > 0;
+
+        // A Server: its pages - the path, and the first characters of the text on one line
+        if (endDevice is Server server)
+        {
+            var pages = server.WebServer.Pages.Select(p =>
+                {
+                    var oneLine = p.Text.ReplaceLineEndings(" ");
+                    return new WebPageRow(p.Path, oneLine.Length > 60 ? oneLine[..60] + "..." : oneLine);
+                })
+                .ToList();
+            if (!pages.SequenceEqual(WebPageRows))
+            {
+                WebPageRows.Clear();
+                foreach (var row in pages)
+                    WebPageRows.Add(row);
+            }
+        }
+    }
+
+    // Purpose:       The WEB BROWSER "Go" button - the shown device opens the typed address.
+    // Precondition:  receives nothing (uses BrowserAddressInput).
+    // Postcondition: returns nothing - it started (the lines appear as it goes on), or BrowserError says why not.
+    // [RelayCommand] = CommunityToolkit makes "OpenWebPageCommand", which the button calls
+    [RelayCommand]
+    private void OpenWebPage()
+    {
+        if (_device is null)
+            return;
+
+        var result = _simulation.OpenWebPage(_device, BrowserAddressInput);
+        BrowserError = result.IsSuccess ? null : result.ErrorMessage;
+        RefreshWeb();   // show "Opening ..." at once, without waiting for the timer
+    }
+
+    // Purpose:       The WEB SERVER "Add page" button - adds the typed page to the shown Server.
+    // Precondition:  receives nothing (uses the page boxes). A Server should be shown.
+    // Postcondition: returns nothing - browsers get the page from now on (the boxes start fresh), or WebPageError says
+    //                why not.
+    // [RelayCommand] = CommunityToolkit makes "AddWebPageCommand"
+    [RelayCommand]
+    private void AddWebPage()
+    {
+        if (_device is not Server server)
+            return;
+
+        // The service checks everything (a valid path, a text of 1 to 2,000 characters, not twice, not too many)
+        var result = _deviceService.AddWebPage(server, PagePathInput, PageTextInput);
+        if (!result.IsSuccess)
+        {
+            WebPageError = result.ErrorMessage;
+            return;
+        }
+
+        WebPageError = null;
+        PagePathInput = "/";
+        PageTextInput = string.Empty;
+        RefreshWeb();
+    }
+
+    // Purpose:       A page row's "Remove" button - removes that page from the shown Server.
+    // Precondition:  receives row - the row whose button was pressed (CommandParameter).
+    // Postcondition: returns nothing - the page is gone, or WebPageError says why not.
+    // [RelayCommand] on a method WITH a parameter = "RemoveWebPageCommand", and the row arrives as "row"
+    [RelayCommand]
+    private void RemoveWebPage(WebPageRow? row)
+    {
+        if (row is null || _device is not Server server)
+            return;
+
+        var result = _deviceService.RemoveWebPage(server, row.Path);
+        WebPageError = result.IsSuccess ? null : result.ErrorMessage;
+        RefreshWeb();
+    }
+
+    // Purpose:       A page row's "Edit" button - puts the page's path and text in the "Add page" boxes, so it can be
+    //                changed (remove the old one, then add it again).
+    // Precondition:  receives row.
+    // Postcondition: returns nothing - the boxes hold the page.
+    // [RelayCommand] on a method WITH a parameter = "CopyWebPageCommand"
+    [RelayCommand]
+    private void CopyWebPage(WebPageRow? row)
+    {
+        if (row is null || _device is not Server server)
+            return;
+
+        var page = server.WebServer.Pages.FirstOrDefault(p => p.Path == row.Path);
+        if (page is null)
+            return;
+
+        PagePathInput = page.Path;
+        PageTextInput = page.Text;
+        WebPageError = null;
     }
 
     // ----- DHCP (step 23) -----

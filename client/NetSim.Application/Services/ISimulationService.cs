@@ -6,6 +6,7 @@ using NetSim.Core.Networking;      // IPv4Address (step 19)
 using NetSim.Core.Simulation;      // MacTableEntry (step 18), ArpCacheEntry (step 19)
 using NetSim.Core.Dhcp;            // DhcpBinding (step 23)
 using NetSim.Core.Dns;             // DnsCacheEntry (step 24)
+using NetSim.Core.Tcp;             // TcpConnection (step 25)
 
 namespace NetSim.Application.Services;   // the "address" of this file: the Services part of the Application layer
 
@@ -160,4 +161,34 @@ public interface ISimulationService
     // Precondition:  receives device.
     // Postcondition: returns nothing - the next lookup asks the DNS server.
     void ClearDnsCache(NetworkDevice device);
+
+    // ----- Web (step 25) -----
+
+    // Purpose:       A PC, laptop or server opens a web page (e.g. http://grades.school/grades): DNS for a name, a TCP
+    //                connection to port 80, the HTTP request, the page in parts, and the close.
+    // Precondition:  receives device - a device of the open network; address - as typed.
+    // Postcondition: returns success (it started - GetBrowserLines shows how it goes, GetBrowserPage the page when it
+    //                arrives), or failure + why (not in the open network, not a PC / laptop / server, the address is not
+    //                valid, a page of this device is still opening).
+    OperationResult OpenWebPage(NetworkDevice device, string address);
+
+    // Purpose:       What the device's browser wrote so far about the last page.
+    // Precondition:  receives device.
+    // Postcondition: returns a copy of the lines - empty when it opened nothing yet (or is not a PC / laptop / server).
+    IReadOnlyList<string> GetBrowserLines(NetworkDevice device);
+
+    // Purpose:       The text of the last page the device's browser received (or the explanation of a 404).
+    // Precondition:  receives device.
+    // Postcondition: returns the text, or null when no page arrived.
+    string? GetBrowserPage(NetworkDevice device);
+
+    // Purpose:       Is a page of this device still opening?
+    // Precondition:  receives device.
+    // Postcondition: returns true while it is.
+    bool IsBrowsing(NetworkDevice device);
+
+    // Purpose:       The device's TCP connections right now - like "netstat".
+    // Precondition:  receives device.
+    // Postcondition: returns them (a copy) - empty for a device without any.
+    IReadOnlyList<TcpConnection> GetTcpConnections(NetworkDevice device);
 }

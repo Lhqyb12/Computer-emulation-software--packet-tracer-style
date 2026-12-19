@@ -4,6 +4,7 @@ using NetSim.Core.Simulation;   // EthernetFrame, IFrameContext (step 17)
 using NetSim.Core.Dhcp;         // DhcpClients (step 23)
 using NetSim.Core.Dns;          // DnsResolver (step 24)
 using NetSim.Core.Common.Exceptions;   // DomainException (step 24)
+using NetSim.Core.Web;          // WebBrowser (step 25)
 
 namespace NetSim.Core.Devices;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
 
@@ -32,6 +33,10 @@ public abstract class EndDevice : NetworkDevice, IIpDevice
     // server). It listens on UDP port 49152 for the answers
     public DnsResolver Dns { get; }
 
+    // Step 25: the device's web browser - opens a page from a web server (DNS, then a TCP connection to port 80, then
+    // HTTP). One page at a time; what it opened is not saved
+    public WebBrowser Browser { get; }
+
     // Purpose: Builds a new end device with a new id.
     // Input:   name - the device name; deviceType - Pc, Laptop or Server.
     // Output:  none (a constructor). ": base(...)" = pass both on to NetworkDevice
@@ -40,6 +45,7 @@ public abstract class EndDevice : NetworkDevice, IIpDevice
     {
         Dhcp = BuildDhcp();   // step 23
         Dns = BuildDns();     // step 24
+        Browser = new WebBrowser(Ip, Dns);   // step 25: after Dns - it turns names into addresses with it
     }
 
     // Purpose: Builds an end device with a saved id - only for loading a saved network.
@@ -50,6 +56,7 @@ public abstract class EndDevice : NetworkDevice, IIpDevice
     {
         Dhcp = BuildDhcp();   // step 23
         Dns = BuildDns();     // step 24
+        Browser = new WebBrowser(Ip, Dns);   // step 25: after Dns - it turns names into addresses with it
     }
 
     // Purpose:       Step 23 - builds the DHCP clients and lets them listen on UDP port 68 (both constructors call it).
