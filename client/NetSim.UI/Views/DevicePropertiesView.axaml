@@ -75,19 +75,26 @@
                 </ComboBox.ItemTemplate>
               </ComboBox>
 
+              <!-- Step 23: Static (typed by hand) or DHCP (automatic) - only on a PC / laptop / server (UsesDefaultGateway).
+                   SelectedIndex TwoWay = 0 / 1 goes into IpModeIndex, which tells the service -->
+              <ComboBox SelectedIndex="{Binding IpModeIndex, Mode=TwoWay}" HorizontalAlignment="Stretch" IsVisible="{Binding UsesDefaultGateway}">
+                <ComboBoxItem Content="Static - type the address by hand" />
+                <ComboBoxItem Content="DHCP - get the address automatically" />
+              </ComboBox>
+
               <!-- The three boxes. Mode=TwoWay = typing writes back into the view model's text.
                    PlaceholderText = the grey example shown while the box is empty; MaxLength="15" = the longest
                    address text is "255.255.255.255" - 15 characters -->
               <TextBlock Text="IP Address" Classes="Label" />
-              <TextBox Text="{Binding AddressInput, Mode=TwoWay}" PlaceholderText="e.g. 192.168.1.10" MaxLength="15" />
+              <TextBox Text="{Binding AddressInput, Mode=TwoWay}" PlaceholderText="e.g. 192.168.1.10" MaxLength="15" IsReadOnly="{Binding IsDhcpMode}" />
 
               <TextBlock Text="Subnet Mask" Classes="Label" />
-              <TextBox Text="{Binding SubnetMaskInput, Mode=TwoWay}" PlaceholderText="e.g. 255.255.255.0" MaxLength="15" />
+              <TextBox Text="{Binding SubnetMaskInput, Mode=TwoWay}" PlaceholderText="e.g. 255.255.255.0" MaxLength="15" IsReadOnly="{Binding IsDhcpMode}" />
 
               <!-- The gateway - label and box are shown only on end devices (UsesDefaultGateway, part 10.8) -->
               <TextBlock Text="Default Gateway" Classes="Label" IsVisible="{Binding UsesDefaultGateway}" />
               <TextBox Text="{Binding DefaultGatewayInput, Mode=TwoWay}" PlaceholderText="e.g. 192.168.1.1 (empty = none)"
-                       MaxLength="15" IsVisible="{Binding UsesDefaultGateway}" />
+                       MaxLength="15" IsVisible="{Binding UsesDefaultGateway}" IsReadOnly="{Binding IsDhcpMode}" />
 
               <!-- Why the IP settings were refused - the red box, visible only while AddressError has text (like NameError) -->
               <Border Classes="Notification Error"
@@ -95,9 +102,16 @@
                 <TextBlock Text="{Binding AddressError}" Classes="Body" TextWrapping="Wrap" />
               </Border>
 
+              <!-- Step 23: the DHCP port's status, and Renew (like "ipconfig /renew") - only in DHCP mode -->
+              <TextBlock Text="{Binding DhcpStatusText}" Classes="Caption" TextWrapping="Wrap" IsVisible="{Binding IsDhcpMode}" />
+              <Button Content="Renew" Classes="Primary" HorizontalAlignment="Right" Command="{Binding RenewDhcpCommand}"
+                      IsVisible="{Binding IsDhcpMode}" ToolTip.Tip="Ask the DHCP server for an address again now" />
+
               <!-- The two buttons side by side on the right, 8 units apart.
-                   Clear -> ClearIPv4Command (from ClearIPv4()); Apply -> ApplyIPv4Command (from ApplyIPv4()) - part 10.9 -->
-              <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                   Clear -> ClearIPv4Command (from ClearIPv4()); Apply -> ApplyIPv4Command (from ApplyIPv4()) - part 10.9.
+                   Step 23: only for a typed (Static) address - "!IsDhcpMode" -->
+              <!-- Also step 23: in DHCP mode the three boxes above are read-only (IsReadOnly) - they only SHOW what DHCP gave -->
+              <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" IsVisible="{Binding !IsDhcpMode}">
                 <Button Content="Clear" Classes="Secondary" Command="{Binding ClearIPv4Command}" />
                 <Button Content="Apply" Classes="Primary" Command="{Binding ApplyIPv4Command}" />
               </StackPanel>
@@ -137,6 +151,104 @@
               </Border>
 
               <TextBlock Text="Plug the port into a switch TRUNK port. Each subinterface gets the frames of its VLAN, and is the default gateway of that VLAN. Its card appears in PORTS (with a Remove button)."
+                         Classes="Caption" TextWrapping="Wrap" />
+
+            </StackPanel>
+          </Border>
+
+          <!-- ===== Section: DHCP SERVER (step 23) - the router hands out addresses from its pools =====
+               IsVisible = IsRouter: shown only for a router -->
+          <TextBlock Text="DHCP SERVER" Classes="Label" IsVisible="{Binding IsRouter}" />
+          <Border Classes="GroupContainer" IsVisible="{Binding IsRouter}">
+            <StackPanel Spacing="{DynamicResource Space.SM}">
+
+              <!-- The pools: one row each - the name and network, the details under it, and Remove -->
+              <TextBlock Text="Pools" Classes="Label" />
+              <ItemsControl ItemsSource="{Binding DhcpPoolRows}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <StackPanel Spacing="6" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="vm:DhcpPoolRow">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                      <StackPanel Grid.Column="0" Spacing="0">
+                        <TextBlock Classes="Caption" FontWeight="SemiBold">
+                          <TextBlock.Text>
+                            <MultiBinding StringFormat="{}{0}  ·  {1}">
+                              <Binding Path="Name" />
+                              <Binding Path="NetworkText" />
+                            </MultiBinding>
+                          </TextBlock.Text>
+                        </TextBlock>
+                        <TextBlock Text="{Binding DetailsText}" Classes="Caption" TextWrapping="Wrap" />
+                      </StackPanel>
+                      <!-- $parent[ItemsControl] = the list; its DataContext is the panel's view model. CommandParameter = this row -->
+                      <Button Grid.Column="1" Content="Remove" Classes="Secondary" VerticalAlignment="Center"
+                              Command="{Binding $parent[ItemsControl].((vm:DevicePropertiesViewModel)DataContext).RemoveDhcpPoolCommand}"
+                              CommandParameter="{Binding}" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+
+              <!-- Add a pool: name, network, mask, gateway, DNS, the excluded range, the lease (minutes) -->
+              <TextBlock Text="Add a pool" Classes="Label" />
+              <TextBox Text="{Binding PoolNameInput, Mode=TwoWay}" PlaceholderText="Name, e.g. Room10" MaxLength="32" />
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                <TextBox Grid.Column="0" Text="{Binding PoolNetworkInput, Mode=TwoWay}" PlaceholderText="Network, e.g. 192.168.10.0" MaxLength="15" />
+                <TextBox Grid.Column="1" Text="{Binding PoolMaskInput, Mode=TwoWay}" PlaceholderText="Mask or /24" MaxLength="15" />
+              </Grid>
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                <TextBox Grid.Column="0" Text="{Binding PoolGatewayInput, Mode=TwoWay}" PlaceholderText="Gateway (empty = none)" MaxLength="15" />
+                <TextBox Grid.Column="1" Text="{Binding PoolDnsInput, Mode=TwoWay}" PlaceholderText="DNS (empty = none)" MaxLength="15" />
+              </Grid>
+              <TextBlock Text="Do not hand out (the router, printers - addresses typed by hand)" Classes="Caption" TextWrapping="Wrap" />
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                <TextBox Grid.Column="0" Text="{Binding PoolExcludedFromInput, Mode=TwoWay}" PlaceholderText="From, e.g. 192.168.10.1" MaxLength="15" />
+                <TextBox Grid.Column="1" Text="{Binding PoolExcludedToInput, Mode=TwoWay}" PlaceholderText="To, e.g. 192.168.10.9" MaxLength="15" />
+              </Grid>
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox Grid.Column="0" Text="{Binding PoolLeaseMinutesInput, Mode=TwoWay}" PlaceholderText="Lease in minutes (1440 = one day)" MaxLength="6" />
+                <Button Grid.Column="1" Content="Add pool" Classes="Primary" Command="{Binding AddDhcpPoolCommand}"
+                        ToolTip.Tip="The router hands out addresses of this network to the PCs set to DHCP" />
+              </Grid>
+
+              <!-- Why it was refused - the red box, visible only while DhcpPoolError has text -->
+              <Border Classes="Notification Error"
+                      IsVisible="{Binding DhcpPoolError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock Text="{Binding DhcpPoolError}" Classes="Body" TextWrapping="Wrap" />
+              </Border>
+
+              <!-- The leases handed out: "address -> MAC", and "pool · ends in" under it. Read again every half second -->
+              <TextBlock Text="Addresses handed out" Classes="Label" />
+              <ItemsControl ItemsSource="{Binding DhcpBindingRows}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <StackPanel Spacing="6" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="vm:DhcpBindingRow">
+                    <StackPanel Spacing="0">
+                      <TextBlock Classes="Caption" FontWeight="SemiBold">
+                        <TextBlock.Text>
+                          <MultiBinding StringFormat="{}{0}  →  {1}">
+                            <Binding Path="AddressText" />
+                            <Binding Path="MacText" />
+                          </MultiBinding>
+                        </TextBlock.Text>
+                      </TextBlock>
+                      <TextBlock Text="{Binding DetailsText}" Classes="Caption" />
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBlock Text="No address handed out yet. Set a PC's IP SETTINGS to DHCP." Classes="Caption" TextWrapping="Wrap"
+                         IsVisible="{Binding !HasDhcpBindings}" />
+
+              <TextBlock Text="The router serves the pool whose network holds the address of the port (or subinterface) the PC's question came in on."
                          Classes="Caption" TextWrapping="Wrap" />
 
             </StackPanel>

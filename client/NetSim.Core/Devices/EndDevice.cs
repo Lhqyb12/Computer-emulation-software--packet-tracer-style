@@ -1,6 +1,7 @@
 using NetSim.Core.Common;       // EntityId
 using NetSim.Core.Networking;   // NetworkInterface (step 17)
 using NetSim.Core.Simulation;   // EthernetFrame, IFrameContext (step 17)
+using NetSim.Core.Dhcp;         // DhcpClients (step 23)
 
 namespace NetSim.Core.Devices;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
 
@@ -21,12 +22,17 @@ public abstract class EndDevice : NetworkDevice, IIpDevice
     // Step 19: the ARP code - the one inside the IP code ("=>" = read it from there each time; there is only one)
     public ArpHandler Arp => Ip.Arp;
 
+    // Step 23: the device's DHCP clients - one for each port set to "DHCP" (get the address automatically). They listen
+    // on UDP port 68 of this device's IP code
+    public DhcpClients Dhcp { get; }
+
     // Purpose: Builds a new end device with a new id.
     // Input:   name - the device name; deviceType - Pc, Laptop or Server.
     // Output:  none (a constructor). ": base(...)" = pass both on to NetworkDevice
     protected EndDevice(string name, DeviceType deviceType)
         : base(name, deviceType)
     {
+        Dhcp = BuildDhcp();   // step 23
     }
 
     // Purpose: Builds an end device with a saved id - only for loading a saved network.
@@ -35,6 +41,45 @@ public abstract class EndDevice : NetworkDevice, IIpDevice
     protected EndDevice(EntityId id, string name, DeviceType deviceType)
         : base(id, name, deviceType)
     {
+        Dhcp = BuildDhcp();   // step 23
+    }
+
+    // Purpose:       Step 23 - builds the DHCP clients and lets them listen on UDP port 68 (both constructors call it).
+    // Precondition:  receives nothing. Ip is already built.
+    // Postcondition: returns the (empty) DHCP clients.
+    private DhcpClients BuildDhcp()
+    {
+        var dhcp = new DhcpClients(Ip);
+        Ip.ListenOnUdp(UdpPorts.DhcpClient, dhcp);
+        return dhcp;
+    }
+
+    // ----- The end device's own settings (step 23) -----
+
+    // The name of the setting in the saved settings "bag": the ports set to DHCP, e.g. "Ethernet0"
+    private const string DhcpPortsKey = "DhcpPorts";
+
+    // Purpose:       Writes the end device's own settings into the save (step 23 - its own answer to NetworkDevice's
+    //                virtual method).
+    // Precondition:  receives settings - the device's settings "bag" in the save, not null.
+    // Postcondition: returns nothing. The bag has "DhcpPorts" = the names of the DHCP ports, separated by ";" (the
+    //                addresses they got are NOT kept as settings - they ask again after loading).
+    protected internal override void SaveSettings(IDictionary<string, string> settings) =>
+        settings[DhcpPortsKey] = string.Join(";", Dhcp.All.Select(c => c.Port.Name));
+
+    // Purpose:       Reads the end device's own settings back from the save (step 23).
+    // Precondition:  receives settings - the device's settings "bag" from the save, not null (may be empty).
+    // Postcondition: returns nothing. The saved DHCP ports use DHCP again (they ask when the project opens - the
+    //                simulation service starts them); a name the device does not have is skipped.
+    protected internal override void LoadSettings(IReadOnlyDictionary<string, string> settings)
+    {
+        settings.TryGetValue(DhcpPortsKey, out var names);
+        foreach (var name in (names ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var port = Interfaces.FirstOrDefault(p => p.Name == name && p.MacAddress is not null);
+            if (port is not null)
+                Dhcp.Enable(port);
+        }
     }
 
 

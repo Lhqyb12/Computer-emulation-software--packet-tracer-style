@@ -194,6 +194,55 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
     [ObservableProperty]
     private string? _vlanError;
 
+    // ----- DHCP client of a PC (step 23) - in IP SETTINGS, for a PC, laptop or server -----
+
+    // Static (0) or DHCP (1) for the port picked in IP SETTINGS. Changing it calls the service
+    // (OnIpModeIndexChanged) - except while the panel itself fills it in (_isLoadingIpMode).
+    // "NotifyPropertyChangedFor" = the screen is also told that IsDhcpMode changed
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsDhcpMode))]
+    private int _ipModeIndex;
+
+    // true while the picked port gets its address from DHCP - the address boxes are read-only, Renew is shown
+    public bool IsDhcpMode => IpModeIndex == 1;
+
+    // Where the picked DHCP port is ("Got 192.168.10.10 from ... Lease ends in ... s."), or null for Static
+    [ObservableProperty]
+    private string? _dhcpStatusText;
+
+    // true only while FillIPv4Inputs fills IpModeIndex from the port - so that is not taken as a user change
+    private bool _isLoadingIpMode;
+
+    // The ports' addresses as one text, the last time the timer looked - when a DHCP client changes an address (no
+    // service event is raised for that), the cards and the boxes are refreshed
+    private string _lastAddressesSignature = string.Empty;
+
+    // ----- DHCP server of a router (step 23) -----
+
+    // The router's pools, as text rows (with the pool's name, for Remove). Filled by RefreshDhcpServer
+    public ObservableCollection<DhcpPoolRow> DhcpPoolRows { get; } = [];
+
+    // The leases the router handed out, as text rows. Read again every half second
+    public ObservableCollection<DhcpBindingRow> DhcpBindingRows { get; } = [];
+
+    // Has the router handed out at least one address? false = the panel says "No address handed out yet"
+    [ObservableProperty]
+    private bool _hasDhcpBindings;
+
+    // The boxes of "Add pool". Plain text - checked only when Add is pressed. Mask /24 and a one-day lease to start with
+    [ObservableProperty] private string _poolNameInput = string.Empty;
+    [ObservableProperty] private string _poolNetworkInput = string.Empty;
+    [ObservableProperty] private string _poolMaskInput = "255.255.255.0";
+    [ObservableProperty] private string _poolGatewayInput = string.Empty;
+    [ObservableProperty] private string _poolDnsInput = string.Empty;
+    [ObservableProperty] private string _poolExcludedFromInput = string.Empty;
+    [ObservableProperty] private string _poolExcludedToInput = string.Empty;
+    [ObservableProperty] private string _poolLeaseMinutesInput = "1440";
+
+    // Why adding (or removing) a pool was refused, or null
+    [ObservableProperty]
+    private string? _dhcpPoolError;
+
     // ----- SUBINTERFACES (step 22.2) - shown for a router -----
 
     // The router's physical Ethernet ports - the ones a subinterface can be added to. Filled by LoadInterfaces
@@ -546,6 +595,8 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         RefreshArpTable();
         RefreshPing();           // step 20: new lines of a running ping
         RefreshRoutingTable();   // step 21: connected lines come and go with the cables
+        RefreshDhcpClient();     // step 23: a DHCP client may have set / taken off an address
+        RefreshDhcpServer();     // step 23: the router's leases
     }
 
     // ----- The MAC address table (step 18) -----
@@ -885,6 +936,206 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         VlanError = result.IsSuccess ? null : result.ErrorMessage;
     }
 
+    // ----- DHCP (step 23) -----
+
+    // Purpose:       Called by CommunityToolkit whenever IpModeIndex changes - the user picked Static or DHCP for the
+    //                port picked in IP SETTINGS.
+    // Precondition:  receives value - 0 Static, 1 DHCP.
+    // Postcondition: returns nothing. The port uses the new mode (DHCP -> it asks for an address right away), or
+    //                AddressError says why not. Nothing happens while the panel itself fills the mode in.
+    partial void OnIpModeIndexChanged(int value)
+    {
+        if (_isLoadingIpMode || _device is null || SelectedPort is not { } port)
+            return;
+
+        var result = _simulation.SetPortDhcp(_device, port.Interface, useDhcp: value == 1);
+        AddressError = result.IsSuccess ? null : result.ErrorMessage;
+
+        LoadInterfaces();   // the address was taken off - the cards show it
+        FillIPv4Inputs();   // the boxes too (empty now), and the DHCP status
+    }
+
+    // Purpose:       The "Renew" button - the picked DHCP port asks for an address again now (like "ipconfig /renew").
+    // Precondition:  receives nothing. A DHCP port should be picked.
+    // Postcondition: returns nothing - a Discover went out, or AddressError says why not.
+    // [RelayCommand] = CommunityToolkit makes "RenewDhcpCommand", which the button calls
+    [RelayCommand]
+    private void RenewDhcp()
+    {
+        if (_device is null || SelectedPort is not { } port)
+            return;
+
+        var result = _simulation.RenewDhcp(_device, port.Interface);
+        AddressError = result.IsSuccess ? null : result.ErrorMessage;
+        RefreshDhcpClient();
+    }
+
+    // Purpose:       Every half second (the timer): shows where the picked DHCP port is, and - when a DHCP client
+    //                changed an address on this device - rebuilds the cards and the boxes.
+    // Precondition:  receives nothing. On the UI thread.
+    // Postcondition: returns nothing - DhcpStatusText, the cards and (for a DHCP port) the boxes are up to date.
+    private void RefreshDhcpClient()
+    {
+        if (_device is not EndDevice)
+            return;
+
+        // The addresses of all the ports as one text: a change means a DHCP client set or took off an address
+        var signature = string.Join("|", _device.Interfaces.Select(p => $"{p.IPv4Configuration}/{p.IPv4DefaultGateway}"));
+        if (signature != _lastAddressesSignature)
+        {
+            _lastAddressesSignature = signature;
+            LoadInterfaces();
+
+            // The boxes show the new address only for a DHCP port - a Static port keeps what the user is typing
+            if (IsDhcpMode)
+                FillIPv4Inputs();
+        }
+
+        DhcpStatusText = SelectedPort is { } port ? _simulation.GetDhcpStatus(_device, port.Interface) : null;
+    }
+
+    // Purpose:       Reads the shown router's DHCP pools and leases again, and shows them.
+    // Precondition:  receives nothing. On the UI thread.
+    // Postcondition: returns nothing - DhcpPoolRows and DhcpBindingRows hold one row each (nothing is rebuilt when the
+    //                rows are the same as before); HasDhcpBindings says if any address was handed out.
+    private void RefreshDhcpServer()
+    {
+        if (_device is not Router router)
+            return;
+
+        var now = _simulation.SimulationTime;
+
+        // The pools: "gateway ... · not handed out: ... · lease ... min"
+        var pools = router.DhcpServer.Pools.Select(p => new DhcpPoolRow(
+                p.Name,
+                $"{p.Network}/{p.Mask.PrefixLength}",
+                $"gateway {(p.Gateway?.ToString() ?? "none")}" +
+                (p.Dns is { } dns ? $" · DNS {dns}" : "") +
+                (p.ExcludedFrom is { } from && p.ExcludedTo is { } to ? $" · not handed out: {from} - {to}" : "") +
+                $" · lease {(long)p.LeaseTime.TotalMinutes} min"))
+            .ToList();
+        if (!pools.SequenceEqual(DhcpPoolRows))
+        {
+            DhcpPoolRows.Clear();
+            foreach (var row in pools)
+                DhcpPoolRows.Add(row);
+        }
+
+        // The leases: "pool ... · ends in ... s"
+        var bindings = _simulation.GetDhcpBindings(router).Select(b => new DhcpBindingRow(
+                b.Address.ToString(),
+                b.ClientMac.ToString(),
+                $"pool {b.PoolName} · ends in {Math.Max(0, (long)(b.ExpiresAt - now).TotalSeconds)} s"))
+            .ToList();
+        if (!bindings.SequenceEqual(DhcpBindingRows))
+        {
+            DhcpBindingRows.Clear();
+            foreach (var row in bindings)
+                DhcpBindingRows.Add(row);
+        }
+
+        HasDhcpBindings = DhcpBindingRows.Count > 0;
+    }
+
+    // Purpose:       The DHCP SERVER "Add pool" button - adds the typed pool to the shown router.
+    // Precondition:  receives nothing (uses the pool boxes). A router should be shown.
+    // Postcondition: returns nothing. The pool is used (the boxes are empty again), or DhcpPoolError says why not.
+    // [RelayCommand] = CommunityToolkit makes "AddDhcpPoolCommand", which the button calls
+    [RelayCommand]
+    private void AddDhcpPool()
+    {
+        if (_device is not Router router)
+            return;
+
+        // The required boxes, one by one - so the message says which one is wrong
+        if (!IPv4Address.TryParse(PoolNetworkInput, out var network))
+        {
+            DhcpPoolError = "Type the pool's network, e.g. 192.168.10.0.";
+            return;
+        }
+
+        if (!TryParseMask(PoolMaskInput, out var mask))
+        {
+            DhcpPoolError = "Type the mask like 255.255.255.0, or its length like /24.";
+            return;
+        }
+
+        if (!int.TryParse(PoolLeaseMinutesInput.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var minutes))
+        {
+            DhcpPoolError = "Type the lease time in whole minutes, e.g. 1440 (one day) or 2 (to watch renewals).";
+            return;
+        }
+
+        // The optional boxes: empty = none; otherwise they must be addresses
+        if (!TryParseOptionalAddress(PoolGatewayInput, out var gateway) ||
+            !TryParseOptionalAddress(PoolDnsInput, out var dns) ||
+            !TryParseOptionalAddress(PoolExcludedFromInput, out var excludedFrom) ||
+            !TryParseOptionalAddress(PoolExcludedToInput, out var excludedTo))
+        {
+            DhcpPoolError = "The gateway, DNS and excluded boxes take an IP address, e.g. 192.168.10.1 - or stay empty.";
+            return;
+        }
+
+        // The service checks the rest (name, network, range, lease - and no second pool for the same network)
+        var result = _deviceService.AddDhcpPool(router, PoolNameInput, network, mask, gateway, dns, excludedFrom, excludedTo,
+            TimeSpan.FromMinutes(minutes));
+        if (!result.IsSuccess)
+        {
+            DhcpPoolError = result.ErrorMessage;
+            return;
+        }
+
+        ClearDhcpPoolInputs();
+        RefreshDhcpServer();   // show it at once
+    }
+
+    // Purpose:       A pool row's "Remove" button - removes that pool from the shown router.
+    // Precondition:  receives row - the row whose button was pressed (CommandParameter).
+    // Postcondition: returns nothing - the pool is gone, or DhcpPoolError says why not.
+    // [RelayCommand] on a method WITH a parameter = "RemoveDhcpPoolCommand", and the button's row arrives as "row"
+    [RelayCommand]
+    private void RemoveDhcpPool(DhcpPoolRow? row)
+    {
+        if (row is null || _device is not Router router)
+            return;
+
+        var result = _deviceService.RemoveDhcpPool(router, row.Name);
+        DhcpPoolError = result.IsSuccess ? null : result.ErrorMessage;
+        RefreshDhcpServer();
+    }
+
+    // Purpose:       Empties the "Add pool" boxes (mask back to /24, lease back to one day) and the error.
+    // Precondition:  receives nothing.
+    // Postcondition: returns nothing.
+    private void ClearDhcpPoolInputs()
+    {
+        DhcpPoolError = null;
+        PoolNameInput = string.Empty;
+        PoolNetworkInput = string.Empty;
+        PoolMaskInput = "255.255.255.0";
+        PoolGatewayInput = string.Empty;
+        PoolDnsInput = string.Empty;
+        PoolExcludedFromInput = string.Empty;
+        PoolExcludedToInput = string.Empty;
+        PoolLeaseMinutesInput = "1440";
+    }
+
+    // Purpose:       Reads a box that may stay empty: empty -> no address; otherwise it must be an address.
+    // Precondition:  receives text - what was typed.
+    // Postcondition: returns true and the address (or null for empty) in "address"; false when it is not an address.
+    private static bool TryParseOptionalAddress(string? text, out IPv4Address? address)
+    {
+        address = null;
+        if (string.IsNullOrWhiteSpace(text))
+            return true;
+
+        if (!IPv4Address.TryParse(text.Trim(), out var parsed))
+            return false;
+
+        address = parsed;
+        return true;
+    }
+
     // ----- SUBINTERFACES (step 22.2) -----
 
     // Purpose:       The SUBINTERFACES "Add" button - adds a subinterface for the typed VLAN on the picked physical port.
@@ -945,6 +1196,7 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         RouteNextHopInput = string.Empty;
         SubinterfaceError = null;             // step 22.2: nor its subinterface error / typed VLAN
         SubinterfaceVlanInput = string.Empty;
+        ClearDhcpPoolInputs();                // step 23: nor its typed pool
 
         // "is Router router" = the shown device IS a router - keep it as one in "router"
         if (_device is Router router)
@@ -957,11 +1209,15 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
             _isLoadingRouting = false;
 
             RefreshRoutingTable();
+            RefreshDhcpServer();   // step 23: its pools and leases
         }
         else
         {
             IsRouter = false;
             RouteRows.Clear();
+            DhcpPoolRows.Clear();      // step 23
+            DhcpBindingRows.Clear();
+            HasDhcpBindings = false;
         }
     }
 
@@ -1212,6 +1468,12 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         DefaultGatewayInput = networkInterface?.IPv4DefaultGateway?.ToString() ?? string.Empty;
 
         AddressError = null;   // a new port - no old error
+
+        // Step 23: Static or DHCP for this port (filled from the port - NOT a user change, see OnIpModeIndexChanged)
+        _isLoadingIpMode = true;
+        IpModeIndex = _device is not null && networkInterface is not null && _simulation.UsesDhcp(_device, networkInterface) ? 1 : 0;
+        _isLoadingIpMode = false;
+        DhcpStatusText = _device is not null && networkInterface is not null ? _simulation.GetDhcpStatus(_device, networkInterface) : null;
     }
 
     // Purpose:       Runs every time SelectedPort changes (CommunityToolkit calls it - "partial" = the generated

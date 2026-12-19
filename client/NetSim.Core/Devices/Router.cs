@@ -2,6 +2,7 @@ using NetSim.Core.Common;       // EntityId
 using NetSim.Core.Networking;   // NetworkInterface (step 17)
 using NetSim.Core.Routing;      // RoutingTable, StaticRoute (step 21)
 using NetSim.Core.Switching;    // VlanIds (step 22.2)
+using NetSim.Core.Dhcp;         // DhcpServer, DhcpPool (step 23)
 using System.Globalization;     // CultureInfo (step 22.2)
 using NetSim.Core.Common.Exceptions;   // DomainException (step 22.2)
 using NetSim.Core.Simulation;   // EthernetFrame, IFrameContext (step 17)
@@ -36,6 +37,7 @@ public class Router : NetworkDevice, IIpDevice
         : base(name, DeviceType.Router)
     {
         Ip = BuildIp();   // step 21
+        DhcpServer = BuildDhcpServer();   // step 23
     }
 
     // Purpose: Builds a Router with a saved id - only for loading a saved network.
@@ -45,6 +47,7 @@ public class Router : NetworkDevice, IIpDevice
         : base(id, name, DeviceType.Router)
     {
         Ip = BuildIp();   // step 21
+        DhcpServer = BuildDhcpServer();   // step 23
     }
 
     // Purpose:       Step 21 - builds the router's IP code, with the routing table as its "where first?" rule. (A property
@@ -53,6 +56,22 @@ public class Router : NetworkDevice, IIpDevice
     // Precondition:  receives nothing. Routing is already built.
     // Postcondition: returns the IP code: TTL 255, routing by the table.
     private IpHandler BuildIp() => new(DefaultTtl, Routing);
+
+    // Purpose:       Step 23 - builds the router's DHCP server and lets it listen on UDP port 67 (both constructors call
+    //                it, after BuildIp).
+    // Precondition:  receives nothing. Ip is already built.
+    // Postcondition: returns the DHCP server (no pools yet).
+    private DhcpServer BuildDhcpServer()
+    {
+        var server = new DhcpServer(Ip);
+        Ip.ListenOnUdp(UdpPorts.DhcpServer, server);
+        return server;
+    }
+
+    // Step 23: the router's DHCP server - it hands out addresses from its pools (saved with the project) to the PCs in
+    // the networks of its ports (and subinterfaces)
+    public DhcpServer DhcpServer { get; }
+
 
     // Purpose:       Says what a router does in a network (step 12 - its own answer to NetworkDevice's abstract question).
     // Precondition:  receives nothing.
@@ -233,6 +252,7 @@ public class Router : NetworkDevice, IIpDevice
     // The names these settings have inside the saved settings "bag". "const" = a fixed text; "private" = only this class uses it
     private const string IpRoutingKey = "IpRouting";
     private const string StaticRoutesKey = "StaticRoutes";   // step 21
+    private const string DhcpPoolsKey = "DhcpPools";         // step 23
 
     // true = the router passes packets between networks (the normal state). On a real Cisco router the command
     // "no ip routing" turns it off. Step 21: while it is off, the router does not pass packets on (it still answers
@@ -254,6 +274,7 @@ public class Router : NetworkDevice, IIpDevice
         // "? :" = if routing is on write "true", otherwise "false"
         settings[IpRoutingKey] = IpRoutingEnabled ? "true" : "false";
         settings[StaticRoutesKey] = Routing.ToSettingsText();   // step 21
+        settings[DhcpPoolsKey] = string.Join(";", DhcpServer.Pools.Select(p => p.ToSettingsText()));   // step 23
     }
 
     // Purpose:       Reads the router's own settings back from the save (step 13).
@@ -261,6 +282,7 @@ public class Router : NetworkDevice, IIpDevice
     // Postcondition: returns nothing. IpRoutingEnabled has the saved value; when it is missing or not "true"/"false",
     //                it keeps its default (true). Step 21: the static routes are the saved ones (none when missing; a
     //                damaged route is skipped). Step 22.2: saved ports named "<port>.<VLAN>" become subinterfaces again.
+    //                Step 23: the DHCP pools are the saved ones (a damaged one is skipped).
     protected internal override void LoadSettings(IReadOnlyDictionary<string, string> settings)
     {
         // "TryGetValue" = is the setting in the bag? If yes, its text goes into "text".
@@ -277,5 +299,15 @@ public class Router : NetworkDevice, IIpDevice
 
         // Step 22.2: the saved ports named like "GigabitEthernet0/0.10" are subinterfaces again
         LinkSavedSubinterfaces();
+
+        // Step 23: the DHCP pools (a damaged one is skipped; none when the bag has none)
+        settings.TryGetValue(DhcpPoolsKey, out var pools);
+        var loadedPools = new List<DhcpPool>();
+        foreach (var part in (pools ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (DhcpPool.TryParseSettingsText(part, out var pool))
+                loadedPools.Add(pool!);
+        }
+        DhcpServer.ReplacePools(loadedPools);
     }
 }

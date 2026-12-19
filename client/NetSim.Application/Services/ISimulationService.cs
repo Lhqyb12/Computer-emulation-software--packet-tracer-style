@@ -4,6 +4,7 @@ using System.Collections.Generic;  // IReadOnlyList (step 18)
 using NetSim.Core.Devices;         // NetworkDevice, Switch, IArpDevice (step 19), IIpDevice (step 20)
 using NetSim.Core.Networking;      // IPv4Address (step 19)
 using NetSim.Core.Simulation;      // MacTableEntry (step 18), ArpCacheEntry (step 19)
+using NetSim.Core.Dhcp;            // DhcpBinding (step 23)
 
 namespace NetSim.Application.Services;   // the "address" of this file: the Services part of the Application layer
 
@@ -96,4 +97,35 @@ public interface ISimulationService
     // Precondition:  receives device (not null).
     // Postcondition: returns true while its last ping has not written its summary yet.
     bool IsPinging(NetworkDevice device);
+
+    // ----- DHCP (step 23) -----
+
+    // Purpose:       Sets a port of a PC, laptop or server to DHCP (get the address automatically) or back to Static.
+    // Precondition:  receives device - a device of the open network; port - one of its ports with a MAC address;
+    //                useDhcp - true for DHCP, false for Static.
+    // Postcondition: returns an OperationResult: success (DHCP -> the port's address is taken off and a Discover went
+    //                out; Static -> the DHCP address is taken off, the user types one; the project is marked "unsaved"),
+    //                or failure + why (not in the open network, not a PC / laptop / server, not an Ethernet port of it).
+    OperationResult SetPortDhcp(NetworkDevice device, NetworkInterface port, bool useDhcp);
+
+    // Purpose:       Makes a DHCP port ask for an address again now (like "ipconfig /renew").
+    // Precondition:  receives device; port - a port set to DHCP.
+    // Postcondition: returns success (a Discover went out) or failure + why (the port is not set to DHCP...).
+    OperationResult RenewDhcp(NetworkDevice device, NetworkInterface port);
+
+    // Purpose:       Does a port get its address from DHCP?
+    // Precondition:  receives device; port.
+    // Postcondition: returns true when it is set to DHCP (false for Static, or a device that has no DHCP client).
+    bool UsesDhcp(NetworkDevice device, NetworkInterface port);
+
+    // Purpose:       Says where a DHCP port is in getting its address - for the screen.
+    // Precondition:  receives device; port.
+    // Postcondition: returns e.g. "Got 192.168.10.10 from DHCP server 192.168.10.1. Lease ends in 86370 s.", or null
+    //                when the port is not set to DHCP.
+    string? GetDhcpStatus(NetworkDevice device, NetworkInterface port);
+
+    // Purpose:       Gives the leases a router's DHCP server handed out that are still running.
+    // Precondition:  receives router (not null).
+    // Postcondition: returns them, sorted by address.
+    IReadOnlyList<DhcpBinding> GetDhcpBindings(Router router);
 }

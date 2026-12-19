@@ -6,5 +6,5 @@ namespace NetSim.Core.Simulation;   // the namespace = the "address" of the clas
 public enum IpProtocol : byte
 {
     Icmp = 1,   // checking and reporting messages - ping (step 20)
-    // Tcp = 6 and Udp = 17 are added in step 25
+    Udp = 17,   // step 23: short messages without a connection - DHCP rides on it (TCP = 6 comes in step 25)
 }

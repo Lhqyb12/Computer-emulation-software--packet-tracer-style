@@ -1,5 +1,5 @@
 using NetSim.Core.Common.Exceptions;   // DomainException
-using NetSim.Core.Networking;          // NetworkInterface, IPv4Address
+using NetSim.Core.Networking;          // NetworkInterface, IPv4Address, MacAddress
 
 namespace NetSim.Core.Simulation;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
 
@@ -60,6 +60,40 @@ public sealed class IpHandler
 
     // Step 21: raised when an ICMP error (a router could not pass one of our letters on) arrives - a PingSession listens
     public event EventHandler<IcmpErrorEventArgs>? IcmpErrorReceived;
+
+    // Step 23: the programs that listen on this device's UDP ports (e.g. 67 = the DHCP server of a router, 68 = the DHCP
+    // client of a PC), found by the port number
+    private readonly Dictionary<ushort, IUdpService> _udpServices = [];
+
+    // Purpose:       Step 23 - lets a program listen on a UDP port of this device.
+    // Precondition:  receives port - the port number; service - the program (not null).
+    // Postcondition: returns nothing - datagrams for that port reach it. Throws InvalidOperationException when another
+    //                program already listens there (two programs can't share one port).
+    public void ListenOnUdp(ushort port, IUdpService service)
+    {
+        ArgumentNullException.ThrowIfNull(service);   // null is not allowed
+
+        if (!_udpServices.TryAdd(port, service))
+            throw new InvalidOperationException($"Something already listens on UDP port {port}.");
+    }
+
+    // Purpose:       Step 23 - sends a letter straight out of one port, to a given MAC address - without asking the
+    //                routing table or ARP. Used by DHCP: the client has no address yet (it sends from 0.0.0.0 to
+    //                everyone), and the server answers it by its MAC address (it has no address to ask ARP about).
+    // Precondition:  receives port - the port to send from (it has a MAC address); destinationMac - e.g. broadcast;
+    //                source, destination - the letter's IP addresses; payload - the content; sender - what puts frames
+    //                on the cables.
+    // Postcondition: returns nothing - the frame is on its way (or dropped by the engine, with the reason).
+    public void SendDirect(NetworkInterface port, MacAddress destinationMac, IPv4Address source, IPv4Address destination,
+        IpPayload payload, IFrameSender sender)
+    {
+        ArgumentNullException.ThrowIfNull(port);   // null is not allowed
+        ArgumentNullException.ThrowIfNull(payload);
+        ArgumentNullException.ThrowIfNull(sender);
+
+        var packet = new Ipv4Packet(source, destination, InitialTtl, payload);
+        sender.Send(port, new EthernetFrame(port.MacAddress!.Value, destinationMac, packet));
+    }
 
     // Purpose:       Is an IP address one of this device's own addresses (on any of its ports)?
     // Precondition:  receives ports - the device's ports; address - the address to check.
@@ -230,10 +264,28 @@ public sealed class IpHandler
         ArgumentNullException.ThrowIfNull(packet);
         ArgumentNullException.ThrowIfNull(context);
 
-        // Is the letter for one of this device's addresses? (A router has one per port - any of them counts)
+        // Is the letter for one of this device's addresses? (A router has one per port - any of them counts.)
+        // Step 23: a letter to 255.255.255.255 ("everyone in this network") is for this device too - but it is never
+        // passed on to another network (a router does not route it: it is handled here, so "true" is returned)
         var ports = inPort.Device.Interfaces;
-        if (!IsOwnAddress(ports, packet.Destination))
+        if (!IsOwnAddress(ports, packet.Destination) && !packet.Destination.IsLimitedBroadcast)
             return false;
+
+        // Step 23: a UDP datagram - for the program that listens on its port (or nobody listens: dropped)
+        if (packet.Payload is UdpDatagram datagram)
+        {
+            if (_udpServices.TryGetValue(datagram.DestinationPort, out var service))
+            {
+                context.Accept(inPort, frame);
+                service.Receive(inPort, packet, datagram, context);
+            }
+            else
+            {
+                context.Drop(inPort, frame, $"no program listens on UDP port {datagram.DestinationPort} here");
+            }
+
+            return true;
+        }
 
         // For us - take it
         context.Accept(inPort, frame);

@@ -157,4 +157,21 @@ public interface IDeviceService
     // Postcondition: returns an OperationResult: success (gone - InterfacesChanged raised, the project marked "unsaved"),
     //                or failure + why (ValidationError: not a subinterface of this router).
     OperationResult RemoveRouterSubinterface(Router router, NetworkInterface subinterface);
+
+    // ----- A router's DHCP pools (step 23) -----
+
+    // Purpose:       Adds a DHCP pool to a router's DHCP server.
+    // Precondition:  receives router - a router of the open network; name; network, mask - the network it serves;
+    //                gateway, dns - what the clients get (null for none); excludedFrom, excludedTo - the addresses NOT
+    //                to hand out (both, or both null); leaseTime.
+    // Postcondition: returns an OperationResult: success (the pool is used from now on, the project is marked
+    //                "unsaved"), or failure + why (InvalidState / NotFound as above; ValidationError: a bad name /
+    //                network / gateway / range / lease, the same name or network twice, too many pools).
+    OperationResult AddDhcpPool(Router router, string name, IPv4Address network, SubnetMask mask, IPv4Address? gateway,
+        IPv4Address? dns, IPv4Address? excludedFrom, IPv4Address? excludedTo, TimeSpan leaseTime);
+
+    // Purpose:       Removes a DHCP pool from a router (its leases are forgotten).
+    // Precondition:  receives router - a router of the open network; name - the pool's name.
+    // Postcondition: returns success (gone, the project is marked "unsaved") or failure + why (NotFound: no such pool).
+    OperationResult RemoveDhcpPool(Router router, string name);
 }

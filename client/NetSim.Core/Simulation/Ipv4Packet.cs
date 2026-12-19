@@ -16,15 +16,16 @@ public sealed class Ipv4Packet : FramePayload
     public const int MaxTtl = 255;
 
     // Purpose:       Builds an IP packet.
-    // Precondition:  receives source - the sender's IP address (not 0.0.0.0); destination - the final destination's IP
+    // Precondition:  receives source - the sender's IP address (0.0.0.0 only to 255.255.255.255 - step 23); destination - the final destination's IP
     //                address; ttl - how many routers it may still pass (1 to 255); payload - the content (not null).
-    // Postcondition: returns nothing (a constructor). Throws DomainException when the source is 0.0.0.0 or the TTL is out
+    // Postcondition: returns nothing (a constructor). Throws DomainException when the source is 0.0.0.0 to a single device, or the TTL is out
     //                of range.
     public Ipv4Packet(IPv4Address source, IPv4Address destination, int ttl, IpPayload payload)
     {
-        // A packet must say who sent it, so the answer can come back
-        if (source.IsUnspecified)
-            throw new DomainException("An IP packet must have the sender's IP address, not 0.0.0.0.");
+        // A packet must say who sent it, so the answer can come back. Step 23: except a device that has NO address yet
+        // (a DHCP client) - it may send from 0.0.0.0, but only to everyone in its network (255.255.255.255)
+        if (source.IsUnspecified && !destination.IsLimitedBroadcast)
+            throw new DomainException("An IP packet must have the sender's IP address, not 0.0.0.0 (only a broadcast to 255.255.255.255 may come from 0.0.0.0).");
 
         // 0 = it would be thrown away at once; above 255 does not fit in the field
         if (ttl < 1 || ttl > MaxTtl)

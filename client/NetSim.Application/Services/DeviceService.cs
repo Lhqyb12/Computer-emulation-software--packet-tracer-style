@@ -8,6 +8,7 @@ using NetSim.Core.Devices;           // brings in NetworkDevice, DeviceType, Net
 using NetSim.Core.Networking;        // brings in NetworkInterface, IPv4Address, SubnetMask, Ipv4InterfaceConfiguration (step 10)
 using NetSim.Core.Routing;           // brings in RouteEntry and StaticRoute - a router's routing table (step 21)
 using NetSim.Core.Switching;         // brings in SwitchPortMode, SwitchPortVlanSettings, AllowedVlans (step 22)
+using NetSim.Core.Dhcp;              // brings in DhcpPool (step 23)
 using System.Collections.Generic;    // brings in IReadOnlyList (step 21)
 using NetSim.Core.Topology;          // brings in Network - all the devices and cables of the project
 
@@ -214,7 +215,7 @@ public sealed class DeviceService : IDeviceService
     {
         // ApplyInterfaceChange (below) does the checks and the "after" work; here we only say WHAT to change.
         // "() => { ... }" = a small function with no inputs, handed over to be run later - only if the checks pass
-        return ApplyInterfaceChange(networkInterface, () =>
+        return ApplyStaticIpChange(networkInterface, () =>
         {
             // Build the settings. Create (part 10.3) checks every rule and throws DomainException if one is broken.
             // It runs BEFORE anything is changed - so a bad address leaves the port exactly as it was
@@ -246,14 +247,14 @@ public sealed class DeviceService : IDeviceService
     // Postcondition: returns success (no address, no gateway + "unsaved" + InterfacesChanged), or failure + why.
     // "=>" = the whole method is this one call; "() => networkInterface.ClearIPv4Configuration()" = what to change (part 10.4)
     public OperationResult ClearInterfaceIPv4Configuration(NetworkInterface networkInterface) =>
-        ApplyInterfaceChange(networkInterface, () => networkInterface.ClearIPv4Configuration());
+        ApplyStaticIpChange(networkInterface, () => networkInterface.ClearIPv4Configuration());
 
     // Purpose:       Sets a port's default gateway, or removes it.
     // Precondition:  receives networkInterface - the port (its device in the open network); gateway - an address, or null.
     // Postcondition: returns success (gateway set / removed + "unsaved" + InterfacesChanged), or failure + why
     //                (ValidationError carries the port's rule, e.g. "not in this port's network") - nothing changed.
     public OperationResult SetInterfaceIPv4DefaultGateway(NetworkInterface networkInterface, IPv4Address? gateway) =>
-        ApplyInterfaceChange(networkInterface, () => networkInterface.SetIPv4DefaultGateway(gateway));
+        ApplyStaticIpChange(networkInterface, () => networkInterface.SetIPv4DefaultGateway(gateway));
 
 
     // ----- Port on / off (step 11) -----
@@ -269,6 +270,25 @@ public sealed class DeviceService : IDeviceService
     // ApplyInterfaceChange checked that a project is open
     public OperationResult SetInterfaceEnabled(NetworkInterface networkInterface, bool enabled) =>
         ApplyInterfaceChange(networkInterface, () => _applicationState.CurrentNetwork!.SetInterfaceEnabled(networkInterface, enabled));
+
+    // Purpose:       Step 23 - an address typed BY HAND: refused on a port that gets its address from DHCP (the DHCP
+    //                client would only overwrite it), otherwise the same as ApplyInterfaceChange.
+    // Precondition:  receives networkInterface - the port; change - what to do to it.
+    // Postcondition: returns failure (InvalidState) for a DHCP port - nothing changed; otherwise ApplyInterfaceChange's
+    //                answer.
+    private OperationResult ApplyStaticIpChange(NetworkInterface networkInterface, Action change)
+    {
+        ArgumentNullException.ThrowIfNull(networkInterface);   // null is not allowed
+
+        // "is EndDevice endDevice" = the port's device is a PC / laptop / server - keep it as one
+        if (networkInterface.Device is EndDevice endDevice && endDevice.Dhcp.Uses(networkInterface))
+        {
+            return OperationResult.Failure(OperationErrorType.InvalidState,
+                $"{networkInterface.ShortName} gets its address from DHCP - choose Static to type one by hand.");
+        }
+
+        return ApplyInterfaceChange(networkInterface, change);
+    }
 
     // Purpose:       The shared work around every port change: check, change, mark "unsaved", raise InterfacesChanged.
     // Precondition:  receives networkInterface - the port to change (not null);
@@ -526,6 +546,58 @@ public sealed class DeviceService : IDeviceService
 
         _applicationState.MarkCurrentProjectDirty();
         InterfacesChanged?.Invoke(this, EventArgs.Empty);  // the port's card and its IP SETTINGS line disappear
+        return OperationResult.Success();
+    }
+
+    // ----- A router's DHCP pools (step 23) -----
+
+    // Purpose:       Adds a DHCP pool (see IDeviceService).
+    // Precondition:  receives router - a router of the open network; the pool's values.
+    // Postcondition: returns success (the project is marked "unsaved") or failure + why - then nothing changed.
+    public OperationResult AddDhcpPool(Router router, string name, IPv4Address network, SubnetMask mask, IPv4Address? gateway,
+        IPv4Address? dns, IPv4Address? excludedFrom, IPv4Address? excludedTo, TimeSpan leaseTime)
+    {
+        ArgumentNullException.ThrowIfNull(router);   // null is not allowed
+
+        var failure = CheckDeviceInOpenNetwork(router, out _);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        // "try" = Core refuses bad values (DhcpPool.Create) or a second copy / too many (AddPool) with a DomainException
+        try
+        {
+            router.DhcpServer.AddPool(DhcpPool.Create(name, network, mask, gateway, dns, excludedFrom, excludedTo, leaseTime));
+        }
+        catch (DomainException ex)
+        {
+            return OperationResult.Failure(OperationErrorType.ValidationError, ex.Message);
+        }
+
+        _applicationState.MarkCurrentProjectDirty();   // the pools are saved with the project
+        return OperationResult.Success();
+    }
+
+    // Purpose:       Removes a DHCP pool (see IDeviceService).
+    // Precondition:  receives router; name.
+    // Postcondition: returns success (the project is marked "unsaved") or failure + why.
+    public OperationResult RemoveDhcpPool(Router router, string name)
+    {
+        ArgumentNullException.ThrowIfNull(router);
+
+        var failure = CheckDeviceInOpenNetwork(router, out _);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        if (!router.DhcpServer.RemovePool(name))
+        {
+            return OperationResult.Failure(OperationErrorType.NotFound, $"There is no pool named {name}.");
+        }
+
+        _applicationState.MarkCurrentProjectDirty();
         return OperationResult.Success();
     }
 

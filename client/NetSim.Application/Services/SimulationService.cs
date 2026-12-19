@@ -7,6 +7,7 @@ using NetSim.Core.Common.Exceptions; // DomainException - the ARP code's "can't 
 using NetSim.Core.Devices;         // NetworkDevice
 using NetSim.Core.Networking;      // MacAddress
 using NetSim.Core.Simulation;      // SimulationEngine, EthernetFrame, TestPayload, SimulationEventArgs, MacTableEntry, PingSession
+using NetSim.Core.Dhcp;            // DhcpBinding (step 23)
 
 namespace NetSim.Application.Services;   // the "address" of this file: the Services part of the Application layer
 
@@ -265,6 +266,97 @@ public sealed class SimulationService : ISimulationService, IDisposable
         return _pings.TryGetValue(device, out var session) && !session.IsFinished;
     }
 
+    // ----- DHCP (step 23) -----
+
+    // Purpose:       Sets a port to DHCP or back to Static (see ISimulationService).
+    // Precondition:  receives device - a device of the open network (not null); port; useDhcp. On the UI thread.
+    // Postcondition: returns success (the project is marked "unsaved") or failure + why.
+    public OperationResult SetPortDhcp(NetworkDevice device, NetworkInterface port, bool useDhcp)
+    {
+        ArgumentNullException.ThrowIfNull(device);   // null is not allowed
+        ArgumentNullException.ThrowIfNull(port);
+
+        if (CheckDhcpPort(device, port) is { } failure)
+            return failure;
+
+        var endDevice = (EndDevice)device;   // CheckDhcpPort made sure it is one
+
+        // Nothing changes - nothing to do (and nothing to save)
+        if (endDevice.Dhcp.Uses(port) == useDhcp)
+            return OperationResult.Success();
+
+        if (useDhcp)
+        {
+            endDevice.Dhcp.Enable(port).Start(_engine.SimulationTime, _engine);   // ask right away
+            ActivityReported?.Invoke(this, $"{device.Name} {port.ShortName} asks for an address (DHCP Discover)");
+        }
+        else
+        {
+            endDevice.Dhcp.Disable(port);   // the DHCP address is taken off - the user types one
+        }
+
+        _applicationState.MarkCurrentProjectDirty();   // which ports use DHCP is saved with the project
+        return OperationResult.Success();
+    }
+
+    // Purpose:       Makes a DHCP port ask again now (see ISimulationService).
+    // Precondition:  receives device; port. On the UI thread.
+    // Postcondition: returns success or failure + why.
+    public OperationResult RenewDhcp(NetworkDevice device, NetworkInterface port)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        ArgumentNullException.ThrowIfNull(port);
+
+        if (CheckDhcpPort(device, port) is { } failure)
+            return failure;
+
+        if (((EndDevice)device).Dhcp.For(port) is not { } client)
+            return OperationResult.Failure(OperationErrorType.InvalidState, $"{port.ShortName} is set to Static - choose DHCP first.");
+
+        client.Start(_engine.SimulationTime, _engine);
+        ActivityReported?.Invoke(this, $"{device.Name} {port.ShortName} asks for an address again (DHCP Discover)");
+        return OperationResult.Success();
+    }
+
+    // Purpose:       Does a port get its address from DHCP (see ISimulationService)?
+    // Precondition:  receives device; port.
+    // Postcondition: returns true when it is set to DHCP.
+    public bool UsesDhcp(NetworkDevice device, NetworkInterface port) =>
+        device is EndDevice endDevice && endDevice.Dhcp.Uses(port);
+
+    // Purpose:       Where a DHCP port is (see ISimulationService).
+    // Precondition:  receives device; port.
+    // Postcondition: returns the text, or null when the port is not set to DHCP.
+    public string? GetDhcpStatus(NetworkDevice device, NetworkInterface port) =>
+        device is EndDevice endDevice ? endDevice.Dhcp.For(port)?.Describe(_engine.SimulationTime) : null;
+
+    // Purpose:       The running leases of a router's DHCP server (see ISimulationService).
+    // Precondition:  receives router (not null). On the UI thread.
+    // Postcondition: returns them, sorted by address.
+    public IReadOnlyList<DhcpBinding> GetDhcpBindings(Router router)
+    {
+        ArgumentNullException.ThrowIfNull(router);
+        return router.DhcpServer.GetBindings(_engine.SimulationTime);
+    }
+
+    // Purpose:       Checks that a port can use DHCP: the device is in the open network, it is a PC / laptop / server,
+    //                and the port is one of its Ethernet ports.
+    // Precondition:  receives device; port.
+    // Postcondition: returns null when all is fine, otherwise the failure answer.
+    private OperationResult? CheckDhcpPort(NetworkDevice device, NetworkInterface port)
+    {
+        if (_applicationState.CurrentNetwork is not { } network || !network.ContainsDevice(device))
+            return OperationResult.Failure(OperationErrorType.InvalidState, "This device is not in the open network.");
+
+        if (device is not EndDevice)
+            return OperationResult.Failure(OperationErrorType.InvalidState, $"{device.Name} does not get addresses from DHCP - only PCs, laptops and servers do.");
+
+        if (!ReferenceEquals(port.Device, device) || port.MacAddress is null)
+            return OperationResult.Failure(OperationErrorType.ValidationError, $"{port.Name} is not an Ethernet port of {device.Name}.");
+
+        return null;
+    }
+
     // Purpose:       Stops listening (called by the DI scope on sign-out).
     // Precondition:  receives nothing.
     // Postcondition: returns nothing - no more events from the engine or the state reach this service.
@@ -292,14 +384,24 @@ public sealed class SimulationService : ISimulationService, IDisposable
     // Purpose:       Another project was opened (or the open one closed) - the frames on the cables, and the pings, belong
     //                to the old network.
     // Precondition:  receives sender, e - the event's values (not used).
-    // Postcondition: returns nothing - the cables are empty; every ping was stopped and forgotten (step 20).
+    // Postcondition: returns nothing - the cables are empty; every ping was stopped and forgotten (step 20); the DHCP
+    //                ports of the new network asked for addresses (step 23).
     private void OnCurrentNetworkChanged(object? sender, EventArgs e)
     {
         _engine.Clear();
         CancelAllPings();
+
+        // Step 23: the PCs of the newly opened network whose ports use DHCP ask for their addresses - like computers
+        // that were just turned on (the addresses they had are not kept as settings)
+        if (_applicationState.CurrentNetwork is { } network)
+        {
+            foreach (var endDevice in network.Devices.OfType<EndDevice>())
+                endDevice.Dhcp.StartAll(_engine.SimulationTime, _engine);
+        }
     }
 
     // Purpose:       Step 20 - one tick of the clock: every running ping checks its timeout or sends its next attempt.
+    //                Step 23: and every DHCP client of the open network gets the tick too.
     // Precondition:  receives sender (the engine, not used); now - the simulation time of the tick. On the UI thread.
     // Postcondition: returns nothing. A ping of a device that was deleted from the network meanwhile was stopped and
     //                forgotten.
@@ -319,6 +421,13 @@ public sealed class SimulationService : ISimulationService, IDisposable
             }
 
             session.OnTick(now);
+        }
+
+        // Step 23: every DHCP client asks again / extends its lease / gives back an ended one when it is time
+        if (network is not null)
+        {
+            foreach (var endDevice in network.Devices.OfType<EndDevice>())
+                endDevice.Dhcp.OnTick(now, _engine);
         }
     }
 
