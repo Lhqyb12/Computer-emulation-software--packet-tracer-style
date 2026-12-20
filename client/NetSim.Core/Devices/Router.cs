@@ -38,6 +38,7 @@ public class Router : NetworkDevice, IIpDevice
     {
         Ip = BuildIp();   // step 21
         DhcpServer = BuildDhcpServer();   // step 23
+        Rip = BuildRip();                 // step 25.2
     }
 
     // Purpose: Builds a Router with a saved id - only for loading a saved network.
@@ -48,6 +49,7 @@ public class Router : NetworkDevice, IIpDevice
     {
         Ip = BuildIp();   // step 21
         DhcpServer = BuildDhcpServer();   // step 23
+        Rip = BuildRip();                 // step 25.2
     }
 
     // Purpose:       Step 21 - builds the router's IP code, with the routing table as its "where first?" rule. (A property
@@ -72,6 +74,34 @@ public class Router : NetworkDevice, IIpDevice
     // the networks of its ports (and subinterfaces)
     public DhcpServer DhcpServer { get; }
 
+    // Step 25.2: the router's RIP program - it learns routes from the neighbor routers. Turned off until the user turns it
+    // on for a network (saved with the project)
+    public RipProcess Rip { get; }
+
+    // Purpose:       Step 25.2 - builds the router's RIP program and connects it to the routing table (both constructors
+    //                call it, after BuildIp).
+    // Precondition:  receives nothing. Ip and Routing are already built.
+    // Postcondition: returns the RIP program (on for no network) - its routes are lines of the routing table.
+    private RipProcess BuildRip()
+    {
+        var rip = new RipProcess(this, Ip);
+        Routing.AddProtocol(rip);
+        return rip;
+    }
+
+    // Purpose:       Step 25.2 - one tick of the clock: every routing protocol sends what it is time to send.
+    // Precondition:  receives now - the simulation time; sender - what puts frames on the cables.
+    // Postcondition: returns nothing. While IP routing is turned off nothing happens (a router that does not route has
+    //                nothing to tell).
+    public void OnTick(TimeSpan now, IFrameSender sender)
+    {
+        if (!IpRoutingEnabled)
+            return;
+
+        // 🧩 Polymorphism: the router does not know (or ask) which protocol each one is
+        foreach (var protocol in Routing.Protocols)
+            protocol.OnTick(now, sender);
+    }
 
     // Purpose:       Says what a router does in a network (step 12 - its own answer to NetworkDevice's abstract question).
     // Precondition:  receives nothing.
@@ -87,7 +117,7 @@ public class Router : NetworkDevice, IIpDevice
     // Postcondition: returns nothing. A frame with a VLAN tag belongs to the subinterface of its VLAN (step 22.2) - it is
     //                dropped when this port has none. A frame for another device is
     //                dropped. A frame addressed to THIS port's MAC address
-    //                or to everyone (broadcast):
+    //                or to everyone (broadcast), or (step 25.2) to the group of a routing protocol that works here:
     //                - an ARP message -> the ARP code (step 19 - it answers a question about this port's address and
     //                  ignores the rest); then letters that waited for that answer go out (step 20);
     //                - an IP packet for one of the router's own addresses -> the IP code (step 20 - it answers a ping);
@@ -123,8 +153,11 @@ public class Router : NetworkDevice, IIpDevice
             frame = frame.WithVlanTag(null); // the tag's job is done (the same frame, same id)
         }
 
+        // Step 25.2: a frame to a routing protocol's GROUP address (e.g. RIP's), on a port where that protocol works
+        var isForOurGroup = IpRoutingEnabled && Routing.Protocols.Any(p => p.ListensTo(inPort, frame.Destination));
+
         // For another device -> not the router's business
-        if (!frame.IsBroadcast && frame.Destination != inPort.MacAddress)
+        if (!frame.IsBroadcast && !isForOurGroup && frame.Destination != inPort.MacAddress)
         {
             context.Drop(inPort, frame, "not addressed to this router port");
             return;
@@ -253,6 +286,7 @@ public class Router : NetworkDevice, IIpDevice
     private const string IpRoutingKey = "IpRouting";
     private const string StaticRoutesKey = "StaticRoutes";   // step 21
     private const string DhcpPoolsKey = "DhcpPools";         // step 23
+    private const string RipNetworksKey = "RipNetworks";     // step 25.2
 
     // true = the router passes packets between networks (the normal state). On a real Cisco router the command
     // "no ip routing" turns it off. Step 21: while it is off, the router does not pass packets on (it still answers
@@ -261,13 +295,24 @@ public class Router : NetworkDevice, IIpDevice
 
     // Purpose:       Turns routing between networks on or off.
     // Precondition:  receives enabled - true to turn it on, false to turn it off.
-    // Postcondition: returns nothing. IpRoutingEnabled now holds the new value.
-    public void SetIpRouting(bool enabled) => IpRoutingEnabled = enabled;   // keep the new value
+    // Postcondition: returns nothing. IpRoutingEnabled now holds the new value. Step 25.2: what the routing protocols
+    //                learned is forgotten when the value changed - they start again when routing is turned on.
+    public void SetIpRouting(bool enabled)
+    {
+        if (IpRoutingEnabled == enabled)
+            return;   // nothing changed
+
+        IpRoutingEnabled = enabled;   // keep the new value
+
+        foreach (var protocol in Routing.Protocols)
+            protocol.Reset();
+    }
 
     // Purpose:       Writes the router's own settings into the save (step 13 - its own answer to NetworkDevice's virtual method).
     // Precondition:  receives settings - the device's settings "bag" in the save, not null.
     // Postcondition: returns nothing. The bag now has "IpRouting" = "true" or "false", and (step 21) "StaticRoutes" =
-    //                the static routes as one text, e.g. "172.16.0.0/24>10.0.0.2".
+    //                the static routes as one text, e.g. "172.16.0.0/24>10.0.0.2". Step 25.2: "RipNetworks" = the
+    //                networks RIP is turned on for (not what it learned).
     // "override" = replaces NetworkDevice's empty version
     protected internal override void SaveSettings(IDictionary<string, string> settings)
     {
@@ -275,6 +320,7 @@ public class Router : NetworkDevice, IIpDevice
         settings[IpRoutingKey] = IpRoutingEnabled ? "true" : "false";
         settings[StaticRoutesKey] = Routing.ToSettingsText();   // step 21
         settings[DhcpPoolsKey] = string.Join(";", DhcpServer.Pools.Select(p => p.ToSettingsText()));   // step 23
+        settings[RipNetworksKey] = Rip.ToSettingsText();   // step 25.2
     }
 
     // Purpose:       Reads the router's own settings back from the save (step 13).
@@ -282,7 +328,8 @@ public class Router : NetworkDevice, IIpDevice
     // Postcondition: returns nothing. IpRoutingEnabled has the saved value; when it is missing or not "true"/"false",
     //                it keeps its default (true). Step 21: the static routes are the saved ones (none when missing; a
     //                damaged route is skipped). Step 22.2: saved ports named "<port>.<VLAN>" become subinterfaces again.
-    //                Step 23: the DHCP pools are the saved ones (a damaged one is skipped).
+    //                Step 23: the DHCP pools are the saved ones (a damaged one is skipped). Step 25.2: RIP is on for the
+    //                saved networks (off when missing).
     protected internal override void LoadSettings(IReadOnlyDictionary<string, string> settings)
     {
         // "TryGetValue" = is the setting in the bag? If yes, its text goes into "text".
@@ -309,5 +356,9 @@ public class Router : NetworkDevice, IIpDevice
                 loadedPools.Add(pool!);
         }
         DhcpServer.ReplacePools(loadedPools);
+
+        // Step 25.2: the networks RIP is turned on for (an older save has none - RIP is off)
+        settings.TryGetValue(RipNetworksKey, out var ripNetworks);
+        Rip.LoadSettingsText(ripNetworks);
     }
 }

@@ -456,6 +456,53 @@ public sealed class DeviceService : IDeviceService
         return OperationResult.Success();
     }
 
+    // ----- RIP (step 25.2) -----
+
+    // Purpose:       The networks RIP can be turned on for (see IDeviceService).
+    // Precondition:  receives router (not null). On the UI thread.
+    // Postcondition: returns them with their state, sorted by network.
+    public IReadOnlyList<(NetworkPrefix Prefix, bool IsEnabled)> GetRipNetworks(Router router)
+    {
+        ArgumentNullException.ThrowIfNull(router);   // null is not allowed
+
+        // The networks of the ports ("OfType" drops the ports with no address), and those RIP is on for already.
+        // "Union" = both lists together, each network once
+        return router.Interfaces.Select(NetworkPrefix.OfPort).OfType<NetworkPrefix>()
+            .Union(router.Rip.EnabledNetworks)
+            .OrderBy(p => p.Network.Value)
+            .ThenBy(p => p.Mask.PrefixLength)
+            .Select(p => (p, router.Rip.EnabledNetworks.Contains(p)))
+            .ToList();
+    }
+
+    // Purpose:       Turns RIP on or off for one network of a router (see IDeviceService).
+    // Precondition:  receives router - a router of the open network; prefix; enabled.
+    // Postcondition: returns success (the project is marked "unsaved" when the state changed) or failure + why.
+    public OperationResult SetRouterRipNetwork(Router router, NetworkPrefix prefix, bool enabled)
+    {
+        ArgumentNullException.ThrowIfNull(router);   // null is not allowed
+
+        var failure = CheckDeviceInOpenNetwork(router, out _);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        // RIP works on the router's own networks only
+        if (enabled && !router.Interfaces.Any(p => NetworkPrefix.OfPort(p) == prefix))
+        {
+            return OperationResult.Failure(OperationErrorType.ValidationError, $"{prefix} is not a network of one of this router's ports.");
+        }
+
+        // "true" from Enable / Disable = the state really changed - so there is something to save
+        if (enabled ? router.Rip.Enable(prefix) : router.Rip.Disable(prefix))
+        {
+            _applicationState.MarkCurrentProjectDirty();
+        }
+
+        return OperationResult.Success();
+    }
+
     // ----- VLANs of a switch's ports (step 22) -----
 
     // Purpose:       Changes the VLAN settings of one switch port (see IDeviceService).

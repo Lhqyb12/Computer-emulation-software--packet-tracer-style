@@ -352,6 +352,19 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
     // true only while ShowRoutingSection fills IpRoutingEnabled from the router - so that is not taken as a user change
     private bool _isLoadingRouting;
 
+    // ----- RIP (step 25.2) - shown for a router -----
+
+    // One row per network of the router: its text, and whether RIP is on for it. Filled again by RefreshRip
+    public ObservableCollection<RipNetworkRow> RipNetworkRows { get; } = [];
+
+    // Does the router have any network RIP can work on? (false = a line says "give a port an IP address first")
+    [ObservableProperty]
+    private bool _hasRipNetworks;
+
+    // Why turning RIP on / off was refused, or null
+    [ObservableProperty]
+    private string? _ripError;
+
     // Reads the shown device's live sections again every half second (the switch's MAC table - step 18; the ARP table -
     // step 19; the ping's lines - step 20; the routing table - step 21: a cable unplugged removes its connected line) -
     // so new lines appear, ages go up, and old lines disappear by themselves. It runs only while one of them is shown.
@@ -677,7 +690,8 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         RefreshMacTable();
         RefreshArpTable();
         RefreshPing();           // step 20: new lines of a running ping
-        RefreshRoutingTable();   // step 21: connected lines come and go with the cables
+        RefreshRoutingTable();   // step 21: connected lines come and go with the cables; step 25.2: so do learned ones
+        RefreshRip();            // step 25.2: the networks RIP can be turned on for
         RefreshDhcpClient();     // step 23: a DHCP client may have set / taken off an address
         RefreshDhcpServer();     // step 23: the router's leases
         RefreshDns();            // step 24: the last lookup, the DNS cache, a Server's records
@@ -1598,6 +1612,7 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         SubinterfaceError = null;             // step 22.2: nor its subinterface error / typed VLAN
         SubinterfaceVlanInput = string.Empty;
         ClearDhcpPoolInputs();                // step 23: nor its typed pool
+        RipError = null;                      // step 25.2: nor its RIP error
 
         // "is Router router" = the shown device IS a router - keep it as one in "router"
         if (_device is Router router)
@@ -1610,12 +1625,15 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
             _isLoadingRouting = false;
 
             RefreshRoutingTable();
+            RefreshRip();          // step 25.2: its RIP networks
             RefreshDhcpServer();   // step 23: its pools and leases
         }
         else
         {
             IsRouter = false;
             RouteRows.Clear();
+            RipNetworkRows.Clear();    // step 25.2
+            HasRipNetworks = false;
             DhcpPoolRows.Clear();      // step 23
             DhcpBindingRows.Clear();
             HasDhcpBindings = false;
@@ -1630,17 +1648,13 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         if (_device is not Router router)
             return;
 
-        // Turn each line into text. "switch" on the kind: connected / static that works / static that waits
+        // Turn each line into text (RouteDetails says the rest of the line)
         var rows = _deviceService.GetRoutingTable(router)
             .Select(e => new RouteRow(
-                e.Kind == RouteKind.Connected ? "C" : "S",
+                e.Kind.Letter(),
                 $"{e.Network}/{e.Mask.PrefixLength}",
-                e.Kind == RouteKind.Connected
-                    ? $"directly connected, {e.Port!.ShortName}"
-                    : e.IsActive
-                        ? $"via {e.NextHop} ({e.Port!.ShortName})"
-                        : $"via {e.NextHop} - not reachable now (no working port in its network)",
-                e.IsActive,
+                RouteDetails(e),
+                e.IsActive && !e.IsOverruled,   // step 25.2: a line that a more trusted one overrules is greyed out too
                 e.Static))
             .ToList();
 
@@ -1651,6 +1665,73 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         RouteRows.Clear();
         foreach (var row in rows)
             RouteRows.Add(row);
+    }
+
+    // Purpose:       Writes the second text of a routing table row: where the line leads.
+    // Precondition:  receives entry - the line.
+    // Postcondition: returns e.g. "directly connected, G0/0", "via 10.0.0.2 (G0/1)", "via 10.0.0.2 (G0/1) - distance 2"
+    //                (a learned line), and why a line that is not used now waits.
+    private static string RouteDetails(RouteEntry entry)
+    {
+        if (entry.Kind == RouteKind.Connected)
+            return $"directly connected, {entry.Port!.ShortName}";
+
+        if (!entry.IsActive)
+            return $"via {entry.NextHop} - not reachable now (no working port in its network)";
+
+        var text = $"via {entry.NextHop} ({entry.Port!.ShortName})";
+
+        // Step 25.2: a learned line also says how many routers are on the way
+        if (entry.Kind != RouteKind.Static)
+            text += $" - distance {entry.Metric}";
+
+        return entry.IsOverruled ? $"{text} - not used: a C or S line knows this network" : text;
+    }
+
+    // ----- RIP (step 25.2) -----
+
+    // Purpose:       Reads the shown router's networks again, and whether RIP is on for each one.
+    // Precondition:  receives nothing (uses the shown device). On the UI thread.
+    // Postcondition: returns nothing - RipNetworkRows holds one row per network (nothing is rebuilt when the rows are the
+    //                same).
+    private void RefreshRip()
+    {
+        if (_device is not Router router)
+            return;
+
+        var rows = _deviceService.GetRipNetworks(router)
+            .Select(n => new RipNetworkRow(n.Prefix, n.IsEnabled))
+            .ToList();
+
+        HasRipNetworks = rows.Count > 0;
+
+        // The same rows as on the screen? (records compare by value) - then leave the list alone (no flicker)
+        if (rows.SequenceEqual(RipNetworkRows))
+            return;
+
+        RipNetworkRows.Clear();
+        foreach (var row in rows)
+            RipNetworkRows.Add(row);
+    }
+
+    // Purpose:       A click on a network's RIP box - turns RIP on or off for it.
+    // Precondition:  receives row - the row whose box was clicked (CommandParameter), with the state BEFORE the click.
+    // Postcondition: returns nothing. RIP changed (the project is marked "unsaved"), or RipError says why not; the boxes
+    //                show the real state.
+    // [RelayCommand] = CommunityToolkit makes "ToggleRipNetworkCommand", which the box calls
+    [RelayCommand]
+    private void ToggleRipNetwork(RipNetworkRow? row)
+    {
+        if (row is null || _device is not Router router)
+            return;
+
+        var result = _deviceService.SetRouterRipNetwork(router, row.Prefix, !row.IsEnabled);
+        RipError = result.IsSuccess ? null : result.ErrorMessage;
+
+        // Empty the list first, so the boxes are always drawn again from the router's real state (also after a refusal)
+        RipNetworkRows.Clear();
+        RefreshRip();
+        RefreshRoutingTable();   // turning RIP off removes learned lines at once
     }
 
     // Purpose:       The "Add route" button - adds the typed static route to the shown router.

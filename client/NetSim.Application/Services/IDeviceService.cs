@@ -102,7 +102,8 @@ public interface IDeviceService
 
     // ----- A router's routing table (step 21) -----
 
-    // Purpose:       Gives every line of a router's routing table: its connected networks (C) and its static routes (S).
+    // Purpose:       Gives every line of a router's routing table: its connected networks (C), its static routes (S), and
+    //                (step 25.2) the routes it learned with RIP (R).
     // Precondition:  receives router - a router (not null).
     // Postcondition: returns the lines, sorted by network; an inactive static route has no port.
     IReadOnlyList<RouteEntry> GetRoutingTable(Router router);
@@ -127,6 +128,21 @@ public interface IDeviceService
     // Postcondition: returns an OperationResult: success (the project is marked "unsaved" when the state changed), or
     //                failure + why (InvalidState / NotFound as above).
     OperationResult SetRouterIpRouting(Router router, bool enabled);
+
+    // ----- RIP (step 25.2) -----
+
+    // Purpose:       Gives the networks RIP can be turned on for on a router, and whether it is on for each one.
+    // Precondition:  receives router - a router (not null).
+    // Postcondition: returns the networks of the router's ports, sorted by network - and also a network RIP is still on
+    //                for although no port has it any more (so it can be turned off).
+    IReadOnlyList<(NetworkPrefix Prefix, bool IsEnabled)> GetRipNetworks(Router router);
+
+    // Purpose:       Turns RIP on or off on a router for one network (like the "network" command on Cisco).
+    // Precondition:  receives router - a router of the open network; prefix - the network; enabled - the new state.
+    // Postcondition: returns an OperationResult: success (the project is marked "unsaved" when the state changed), or
+    //                failure + why (InvalidState / NotFound as above; ValidationError: turning RIP on for a network that
+    //                is on none of the router's ports).
+    OperationResult SetRouterRipNetwork(Router router, NetworkPrefix prefix, bool enabled);
 
     // ----- VLANs of a switch's ports (step 22) -----
 

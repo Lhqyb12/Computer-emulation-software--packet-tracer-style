@@ -585,6 +585,10 @@ public sealed class SimulationService : ISimulationService, IDisposable
                 endDevice.Ip.Tcp.OnTick(now, _engine);
                 endDevice.Browser.OnTick(now, _engine);
             }
+
+            // Step 25.2: every router's routing protocols send their tables when it is time
+            foreach (var router in network.Devices.OfType<Router>())
+                router.OnTick(now, _engine);
         }
     }
 

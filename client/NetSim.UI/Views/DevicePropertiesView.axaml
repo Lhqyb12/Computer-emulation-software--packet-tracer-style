@@ -423,7 +423,42 @@
                 <TextBlock Text="{Binding RouteError}" Classes="Body" TextWrapping="Wrap" />
               </Border>
 
-              <TextBlock Text="C = a network on one of the router's ports (it appears by itself). S = a static route you added. 0.0.0.0/0 = the default route (everything else)."
+              <TextBlock Text="C = a network on one of the router's ports (it appears by itself). S = a static route you added. R = learned from another router with RIP. 0.0.0.0/0 = the default route (everything else)."
+                         Classes="Caption" TextWrapping="Wrap" />
+
+            </StackPanel>
+          </Border>
+
+          <!-- ===== Section: RIP (step 25.2) - the routers tell each other which networks they reach =====
+               IsVisible = IsRouter: shown only for a router -->
+          <TextBlock Text="RIP (DYNAMIC ROUTING)" Classes="Label" IsVisible="{Binding IsRouter}" />
+          <Border Classes="GroupContainer" IsVisible="{Binding IsRouter}">
+            <StackPanel Spacing="{DynamicResource Space.SM}">
+
+              <TextBlock Text="Turn RIP on for these networks:" Classes="Caption" TextWrapping="Wrap" IsVisible="{Binding HasRipNetworks}" />
+              <TextBlock Text="No network yet. Give a port an IP address first." Classes="Caption" TextWrapping="Wrap"
+                         IsVisible="{Binding !HasRipNetworks}" />
+
+              <!-- One box per network of the router. Mode=OneWay = the box only SHOWS the state; a click calls the command,
+                   and the command asks the router to change -->
+              <ItemsControl ItemsSource="{Binding RipNetworkRows}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="vm:RipNetworkRow">
+                    <CheckBox Content="{Binding Text}" IsChecked="{Binding IsEnabled, Mode=OneWay}"
+                              Command="{Binding $parent[ItemsControl].((vm:DevicePropertiesViewModel)DataContext).ToggleRipNetworkCommand}"
+                              CommandParameter="{Binding}"
+                              ToolTip.Tip="On = the router talks RIP in this network, and tells the other routers about it" />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+
+              <!-- Why it was refused - the red box, visible only while RipError has text -->
+              <Border Classes="Notification Error"
+                      IsVisible="{Binding RipError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock Text="{Binding RipError}" Classes="Body" TextWrapping="Wrap" />
+              </Border>
+
+              <TextBlock Text="The router sends its table to its neighbors at once, and then every 30 seconds while the simulation runs. What it learns appears in the routing table with the letter R."
                          Classes="Caption" TextWrapping="Wrap" />
 
             </StackPanel>
@@ -437,9 +472,9 @@
 
               <!-- The address to ping, and the button. Grid: the box takes the room that is left, the button its own width.
                    "!IsPinging" = the button is off while a ping of this device still runs -->
-              <TextBlock Text="Ping the IP address" Classes="Label" />
+              <TextBlock Text="Ping an IP address or a name" Classes="Label" />
               <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                <TextBox Grid.Column="0" Text="{Binding PingTargetInput, Mode=TwoWay}" PlaceholderText="e.g. 192.168.1.20" MaxLength="15"
+                <TextBox Grid.Column="0" Text="{Binding PingTargetInput, Mode=TwoWay}" PlaceholderText="e.g. 192.168.1.20 or grades.school" MaxLength="253"
                          Classes.Error="{Binding PingError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 <Button Grid.Column="1" Content="Ping" Classes="Primary" Command="{Binding StartPingCommand}"
                         IsEnabled="{Binding !IsPinging}"

@@ -5,12 +5,14 @@ using NetSim.Core.Simulation;          // INextHopResolver, NextHop, HostNextHop
 namespace NetSim.Core.Routing;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
 
 // Step 21: a router's routing table - "a letter for this network leaves from that port, to that next device".
-// Two kinds of line:
+// Three kinds of line:
 //   - CONNECTED (C): the network of every port that has an IP address, is on and has a cable. They are NOT stored - they
 //     are worked out from the ports every time, so they are always right (unplug a cable -> its line is gone).
 //   - STATIC (S): lines the user adds (network, mask, next hop). They are stored, and saved with the project.
-// Choosing a line: the MOST EXACT one wins - the longest mask ("longest prefix match"); on a tie a connected line beats
-// a static one (like Cisco: a network the router is connected to is more trustworthy than a typed one).
+//   - LEARNED (step 25.2: R = RIP): lines a dynamic routing protocol learned from the neighbor routers. The protocol keeps
+//     them; the table only asks every protocol for its lines. They are not saved - they are learned again.
+// Choosing a line: the MOST EXACT one wins - the longest mask ("longest prefix match"); on a tie the more TRUSTED kind -
+// the lower administrative distance (C = 0, S = 1, R = 120); still a tie - the shorter way (the lower metric).
 // A static line is used only while its next hop is in the network of a working port (otherwise it waits, inactive).
 // 🧩 It IS an INextHopResolver - the router gives it to its IP code, so the same IP code routes by this table.
 // THREADS: used only on the thread that owns the network (the UI thread).
@@ -25,6 +27,22 @@ public sealed class RoutingTable : INextHopResolver
 
     // The static routes (read only - change them with AddStatic / RemoveStatic)
     public IReadOnlyList<StaticRoute> StaticRoutes => _staticRoutes;
+
+    // Step 25.2: the dynamic routing protocols that give lines to this table. 🧩 The table does not know which kinds they
+    // are (RIP today, OSPF later) - only that each one is a RoutingProtocol
+    private readonly List<RoutingProtocol> _protocols = [];
+
+    // The protocols (read only - added with AddProtocol)
+    public IReadOnlyList<RoutingProtocol> Protocols => _protocols;
+
+    // Purpose:       Step 25.2 - connects a dynamic routing protocol to the table (the router does it once, when it is built).
+    // Precondition:  receives protocol (not null).
+    // Postcondition: returns nothing - from now on the lines it learns are lines of this table.
+    public void AddProtocol(RoutingProtocol protocol)
+    {
+        ArgumentNullException.ThrowIfNull(protocol);   // null is not allowed
+        _protocols.Add(protocol);
+    }
 
     // Purpose:       Adds a static route.
     // Precondition:  receives route - a checked route (StaticRoute.Create); ports - the router's ports.
@@ -70,10 +88,12 @@ public sealed class RoutingTable : INextHopResolver
         }
     }
 
-    // Purpose:       Gives every line of the table, for the screen: the connected networks and the static routes.
+    // Purpose:       Gives every line of the table, for the screen: the connected networks, the static routes, and (step
+    //                25.2) the learned routes.
     // Precondition:  receives ports - the router's ports.
-    // Postcondition: returns the lines sorted by network (as a number), then by mask length, connected before static.
-    //                An inactive static line has Port = null.
+    // Postcondition: returns the lines sorted by network (as a number), then by mask length, then the most trusted first.
+    //                A static or learned line whose next hop is not reachable has Port = null. A learned line has
+    //                IsOverruled = true when a more trusted line in use knows the same network.
     public IReadOnlyList<RouteEntry> GetEntries(IEnumerable<NetworkInterface> ports)
     {
         ArgumentNullException.ThrowIfNull(ports);   // null is not allowed
@@ -93,16 +113,34 @@ public sealed class RoutingTable : INextHopResolver
         var statics = _staticRoutes.Select(r => new RouteEntry(
             RouteKind.Static, r.Network, r.Mask, PortTowards(usable, r.NextHop), r.NextHop, r));
 
-        return connected.Concat(statics)
+        // "ToList" = worked out once - the learned lines below are compared with them
+        var entries = connected.Concat(statics).ToList();
+
+        // Step 25.2: one line per learned route of every protocol, the most trusted protocol first.
+        // "SelectMany" = the lines of all the protocols, joined into one list
+        var learned = _protocols
+            .OrderBy(p => p.Kind.AdministrativeDistance())
+            .SelectMany(p => p.Routes, (p, r) => new RouteEntry(
+                p.Kind, r.Prefix.Network, r.Prefix.Mask, PortTowards(usable, r.NextHop), r.NextHop, Static: null, r.Metric));
+
+        foreach (var line in learned)
+        {
+            // Is there already a more trusted line, in use, for exactly the same network? Then this one only waits
+            var overruled = entries.Any(e => e.IsActive && e.Network == line.Network && e.Mask == line.Mask &&
+                                             e.Kind.AdministrativeDistance() < line.Kind.AdministrativeDistance());
+            entries.Add(line with { IsOverruled = overruled });   // "with" = a copy with one value changed
+        }
+
+        return entries
             .OrderBy(e => e.Network.Value)
             .ThenBy(e => e.Mask.PrefixLength)
-            .ThenBy(e => e.Kind)
+            .ThenBy(e => e.Kind.AdministrativeDistance())
             .ToList();
     }
 
     // Purpose:       Decides where a letter for an IP address goes first (see INextHopResolver) - by the most exact line.
     // Precondition:  receives ports - the router's ports; destination - the final destination.
-    // Postcondition: returns the next hop: the destination itself (a connected network), or a static route's next hop
+    // Postcondition: returns the next hop: the destination itself (a connected network), or the next hop of a static / learned line
     //                (ViaGateway = true). Throws DomainException, with a clear reason, when: the router has no working
     //                port with an IP address; destination is one of its own addresses; or no line matches it.
     public NextHop ResolveNextHop(IEnumerable<NetworkInterface> ports, IPv4Address destination)
@@ -118,17 +156,19 @@ public sealed class RoutingTable : INextHopResolver
             throw new DomainException($"{destination} is this router's own address.");
 
         // The lines that are in use now and match the destination (its network part under the line's mask = the line's
-        // network). The most exact first: the longest mask; on a tie, connected (0) before static (1)
+        // network). The most exact first: the longest mask; on a tie the most trusted kind (the lower administrative
+        // distance - step 25.2; until then it was simply "C before S"); still a tie - the fewest routers on the way
         var best = GetEntries(ports)
             .Where(e => e.IsActive && e.Mask.NetworkOf(destination) == e.Network)
             .OrderByDescending(e => e.Mask.PrefixLength)
-            .ThenBy(e => e.Kind)
+            .ThenBy(e => e.Kind.AdministrativeDistance())
+            .ThenBy(e => e.Metric)
             .FirstOrDefault();
 
         if (best is null)
             throw new DomainException($"No route to {destination} - the routing table has no line for it.");
 
-        // Connected: straight to the destination. Static: to its next hop ("!" = an active line has a port and a next hop)
+        // Connected: straight to the destination. Static / learned: to its next hop ("!" = an active line has a port and a next hop)
         return best.Kind == RouteKind.Connected
             ? new NextHop(best.Port!, destination, ViaGateway: false)
             : new NextHop(best.Port!, best.NextHop!.Value, ViaGateway: true);

@@ -88,16 +88,16 @@ public sealed class IpHandler
     //                everyone), and the server answers it by its MAC address (it has no address to ask ARP about).
     // Precondition:  receives port - the port to send from (it has a MAC address); destinationMac - e.g. broadcast;
     //                source, destination - the letter's IP addresses; payload - the content; sender - what puts frames
-    //                on the cables.
+    //                on the cables; ttl - step 25.2: the TTL to start with, or null for InitialTtl (RIP uses 1).
     // Postcondition: returns nothing - the frame is on its way (or dropped by the engine, with the reason).
     public void SendDirect(NetworkInterface port, MacAddress destinationMac, IPv4Address source, IPv4Address destination,
-        IpPayload payload, IFrameSender sender)
+        IpPayload payload, IFrameSender sender, int? ttl = null)
     {
         ArgumentNullException.ThrowIfNull(port);   // null is not allowed
         ArgumentNullException.ThrowIfNull(payload);
         ArgumentNullException.ThrowIfNull(sender);
 
-        var packet = new Ipv4Packet(source, destination, InitialTtl, payload);
+        var packet = new Ipv4Packet(source, destination, ttl ?? InitialTtl, payload);
         sender.Send(port, new EthernetFrame(port.MacAddress!.Value, destinationMac, packet));
     }
 
@@ -273,8 +273,11 @@ public sealed class IpHandler
         // Is the letter for one of this device's addresses? (A router has one per port - any of them counts.)
         // Step 23: a letter to 255.255.255.255 ("everyone in this network") is for this device too - but it is never
         // passed on to another network (a router does not route it: it is handled here, so "true" is returned)
+        // Step 25.2: so is a UDP datagram to a multicast GROUP (a RIP update to 224.0.0.9): the frame was let in because
+        // this device is in the group, and a group message never leaves its own network either
         var ports = inPort.Device.Interfaces;
-        if (!IsOwnAddress(ports, packet.Destination) && !packet.Destination.IsLimitedBroadcast)
+        var isForGroup = packet.Destination.IsMulticast && packet.Payload is UdpDatagram;
+        if (!IsOwnAddress(ports, packet.Destination) && !packet.Destination.IsLimitedBroadcast && !isForGroup)
             return false;
 
         // Step 23: a UDP datagram - for the program that listens on its port (or nobody listens: dropped)

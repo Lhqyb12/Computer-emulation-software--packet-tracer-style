@@ -39,6 +39,15 @@ public readonly record struct MacAddress
     // The empty address 00:00:00:00:00:00 - "not known yet" (used later by ARP, in Part 4)
     public static MacAddress Zero { get; } = new(0UL);
 
+    // Purpose: Step 25.2 - the MAC address of a multicast GROUP: 01:00:5E and then the last 23 bits of the group's IP
+    //          address (the official rule). So nobody has to ask ARP about a group.
+    // Input:   group - a multicast IP address (224.0.0.0 to 239.255.255.255).
+    // Output:  e.g. 224.0.0.9 -> 01:00:5E:00:00:09. Throws DomainException when the address is not a multicast one.
+    public static MacAddress ForMulticast(IPv4Address group) =>
+        group.IsMulticast
+            ? new MacAddress(0x0100_5E00_0000UL | (group.Value & 0x7F_FFFFu))   // "&" keeps 23 bits, "|" joins them
+            : throw new DomainException($"{group} is not a multicast address.");
+
     // The first byte of the address. ">> 40" = move it down 40 bits to the bottom; "& 0xFF" = keep only 8 bits
     private byte FirstOctet => (byte)((_value >> 40) & 0xFF);
 
