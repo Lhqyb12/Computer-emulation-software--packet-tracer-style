@@ -92,7 +92,8 @@ public sealed class RoutingTable : INextHopResolver
     //                25.2) the learned routes.
     // Precondition:  receives ports - the router's ports.
     // Postcondition: returns the lines sorted by network (as a number), then by mask length, then the most trusted first.
-    //                A static or learned line whose next hop is not reachable has Port = null. A learned line has
+    //                A static or learned line whose next hop is not reachable has Port = null (step 25.3: so does a
+    //                learned line that became unreachable). A learned line has
     //                IsOverruled = true when a more trusted line in use knows the same network.
     public IReadOnlyList<RouteEntry> GetEntries(IEnumerable<NetworkInterface> ports)
     {
@@ -121,7 +122,9 @@ public sealed class RoutingTable : INextHopResolver
         var learned = _protocols
             .OrderBy(p => p.Kind.AdministrativeDistance())
             .SelectMany(p => p.Routes, (p, r) => new RouteEntry(
-                p.Kind, r.Prefix.Network, r.Prefix.Mask, PortTowards(usable, r.NextHop), r.NextHop, Static: null, r.Metric));
+                p.Kind, r.Prefix.Network, r.Prefix.Mask,
+                r.IsUnreachable ? null : PortTowards(usable, r.NextHop),   // step 25.3: an unreachable line is never used
+                r.NextHop, Static: null, r.Metric));
 
         foreach (var line in learned)
         {

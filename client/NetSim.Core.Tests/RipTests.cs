@@ -12,6 +12,8 @@ namespace NetSim.Core.Tests;   // the namespace = the "address" of the classes i
 
 // Step 25.2: tests of RIP - routers learn far networks from their neighbors (with the right distance), a ping passes with
 // no static route, the trust order (C, S, R), the limit of 15, which rows are accepted, the 30 seconds, and saving.
+// Step 25.3: the timers (180 / 240), triggered updates, a way around a broken cable, split horizon with poison reverse,
+// and counting to infinity when it is turned off.
 // Like the other test files, the engine runs without its clock thread: the tests call Tick() themselves.
 public class RipTests
 {
@@ -28,6 +30,7 @@ public class RipTests
         public Router R3 { get; }
         public NetworkInterface R1ToR2 { get; }   // R1's port towards R2
         public NetworkInterface R2ToR1 { get; }   // R2's port towards R1
+        public NetworkInterface Pc2Port { get; }  // step 25.3: PC2's port - its cable is unplugged in some tests
 
         // Every frame that was sent - filled by the engine's event
         public List<(NetworkDevice Device, EthernetFrame Frame, TimeSpan Time)> Sent { get; } = [];
@@ -48,6 +51,7 @@ public class RipTests
             var (r2ToR3, r3ToR2) = Cable(Network, R2, R3, crossover: true);
             // PC first, so R3 uses its next free port
             var (pc2Port, r3Lan) = Cable(Network, Pc2, R3, crossover: true);
+            Pc2Port = pc2Port;
 
             SetIp(pc1Port, "192.168.1.10/24", gateway: "192.168.1.1");
             SetIp(r1Lan, "192.168.1.1/24");
@@ -237,6 +241,7 @@ public class RipTests
     {
         var net = new Chain(rip: false);
         net.R1.Rip.Enable(Prefix("10.0.12.0/24"));
+        net.R1.Rip.SetLoopProtection(false);   // step 25.3: otherwise everything learned from R2 is told back to it as 16
         net.TellR1("8.8.15.0/24", 15);
         net.TellR1("8.8.16.0/24", 16);
 
@@ -268,8 +273,8 @@ public class RipTests
         net.TellR1("8.8.8.0/24", 7, source: "10.0.12.9");    // the same neighbor, longer now - believed
         Assert.Equal(7, Learned(net.R1, "8.8.8.0/24")!.Metric);
 
-        net.TellR1("8.8.8.0/24", 16, source: "10.0.12.9");   // the same neighbor lost it - the line is gone
-        Assert.Null(Learned(net.R1, "8.8.8.0/24"));
+        net.TellR1("8.8.8.0/24", 16, source: "10.0.12.9");   // the same neighbor lost it - unreachable (step 25.3)
+        Assert.True(Learned(net.R1, "8.8.8.0/24")!.IsUnreachable);
     }
 
     [Fact]
@@ -366,5 +371,185 @@ public class RipTests
 
         loaded.Rip.LoadSettingsText("10.0.0.0/24;rubbish;10.0.0.5/24;10.1.0.0/99;10.2.0.0/16");
         Assert.Equal([Prefix("10.0.0.0/24"), Prefix("10.2.0.0/16")], loaded.Rip.EnabledNetworks);
+    }
+
+    // ----- Step 25.3: when something breaks -----
+
+    // Purpose:       Gives the rows a router sent about one network, in order.
+    // Precondition:  receives sent - the recorded frames; router; network.
+    // Postcondition: returns the distances it told about that network (out of any port).
+    private static List<int> ToldAbout(IEnumerable<(NetworkDevice Device, EthernetFrame Frame, TimeSpan Time)> sent, Router router, string network) =>
+        sent.Where(s => s.Device == router && s.Frame.Payload is Ipv4Packet { Payload: UdpDatagram { Payload: RipMessage } })
+            .SelectMany(s => ((RipMessage)((UdpDatagram)((Ipv4Packet)s.Frame.Payload).Payload).Payload).Rows)
+            .Where(r => r.Prefix == Prefix(network))
+            .Select(r => r.Metric)
+            .ToList();
+
+    [Fact]
+    // Purpose: a line not heard of again becomes unreachable after 180 seconds, and is removed after 240.
+    public void A_line_not_heard_of_becomes_unreachable_and_is_then_removed()
+    {
+        var net = new Chain(rip: false);
+        net.R1.Rip.Enable(Prefix("10.0.12.0/24"));
+        net.TellR1("8.8.8.0/24", 2);
+
+        net.Run(170);
+        Assert.False(Learned(net.R1, "8.8.8.0/24")!.IsUnreachable);   // still fine
+
+        net.Run(11);
+        var line = Learned(net.R1, "8.8.8.0/24")!;
+        Assert.True(line.IsUnreachable);
+        Assert.Equal(16, line.Metric);
+        Assert.False(net.R1.Routing.GetEntries(net.R1.Interfaces).Single(e => e.Kind == RouteKind.Rip).IsActive);
+
+        net.Run(60);
+        Assert.Null(Learned(net.R1, "8.8.8.0/24"));                     // 240 seconds - gone
+    }
+
+    [Fact]
+    // Purpose: a neighbor that says 16 makes the line unreachable, and it is removed 60 seconds later; a real way replaces
+    //          it at once.
+    public void An_unreachable_line_is_removed_after_60_seconds_or_replaced_by_a_real_way()
+    {
+        var net = new Chain(rip: false);
+        net.R1.Rip.Enable(Prefix("10.0.12.0/24"));
+        net.TellR1("8.8.8.0/24", 2);
+        net.TellR1("8.8.8.0/24", 16);
+        Assert.True(Learned(net.R1, "8.8.8.0/24")!.IsUnreachable);
+
+        net.Run(61);
+        Assert.Null(Learned(net.R1, "8.8.8.0/24"));
+
+        net.TellR1("8.8.9.0/24", 2);
+        net.TellR1("8.8.9.0/24", 16);
+        net.TellR1("8.8.9.0/24", 9, source: "10.0.12.9");   // another neighbor still reaches it - even if far
+        Assert.Equal(9, Learned(net.R1, "8.8.9.0/24")!.Metric);
+        Assert.False(Learned(net.R1, "8.8.9.0/24")!.IsUnreachable);
+    }
+
+    [Fact]
+    // Purpose: a cable unplugged - the router tells its neighbors at once (with 16), it does not wait for the 30 seconds.
+    public void An_unplugged_cable_is_told_at_once()
+    {
+        var net = new Chain();
+        net.Run(65);
+        net.Sent.Clear();
+
+        net.Network.RemoveConnection(net.Pc2Port.Connection!);
+        net.Run(1);
+
+        Assert.Contains(16, ToldAbout(net.Sent, net.R3, "172.16.0.0/24"));
+        net.Run(1);
+        Assert.True(Learned(net.R1, "172.16.0.0/24")!.IsUnreachable);   // R1 knows within 2 seconds
+    }
+
+    [Fact]
+    // Purpose: split horizon with poison reverse - R1 tells R2 the lines it learned from R2 only with 16.
+    public void Lines_are_told_back_to_their_neighbor_with_16()
+    {
+        var net = new Chain();
+        net.Run(65);
+        net.Sent.Clear();
+        net.Run(31);
+
+        // Only what left the port towards R2 (towards PC1 the same line goes out with 3 - nobody there taught it to R1)
+        var towardsR2 = net.Sent.Where(s => s.Frame.Source == net.R1ToR2.MacAddress).ToList();
+        var lines = ToldAbout(towardsR2, net.R1, "172.16.0.0/24");
+        Assert.NotEmpty(lines);
+        Assert.All(lines, m => Assert.Equal(16, m));
+        Assert.All(ToldAbout(towardsR2, net.R1, "192.168.1.0/24"), m => Assert.Equal(1, m));   // its own network - as usual
+        Assert.Contains(3, ToldAbout(net.Sent.Except(towardsR2), net.R1, "172.16.0.0/24"));    // towards PC1
+    }
+
+    [Fact]
+    // Purpose: with loop protection, a network that is gone never "counts up" - it goes straight to 16.
+    public void With_loop_protection_a_lost_network_does_not_count_to_infinity()
+    {
+        var net = new Chain();
+        net.Run(65);
+        net.Sent.Clear();
+
+        net.Network.RemoveConnection(net.Pc2Port.Connection!);
+        net.Run(120);
+
+        var told = new[] { net.R1, net.R2, net.R3 }.SelectMany(r => ToldAbout(net.Sent, r, "172.16.0.0/24"));
+        Assert.DoesNotContain(told, m => m is > 1 and < 16);
+        Assert.Throws<DomainException>(() => net.R1.Routing.ResolveNextHop(net.R1.Interfaces, IPv4Address.Parse("172.16.0.10")));
+    }
+
+    [Fact]
+    // Purpose: WITHOUT loop protection the routers believe each other - the distance counts up 3, 4, 5... until it reaches
+    //          16, and only then is the network gone.
+    public void Without_loop_protection_a_lost_network_counts_to_infinity()
+    {
+        var net = new Chain();
+        foreach (var router in new[] { net.R1, net.R2, net.R3 })
+            router.Rip.SetLoopProtection(false);
+        net.Run(65);
+        net.Sent.Clear();
+
+        net.Network.RemoveConnection(net.Pc2Port.Connection!);
+        net.Run(600);
+
+        var toldByR2 = ToldAbout(net.Sent, net.R2, "172.16.0.0/24");
+        Assert.Contains(toldByR2, m => m is > 4 and < 16);   // it counted up
+        Assert.Contains(16, toldByR2);                       // and reached "unreachable" in the end
+        Assert.True(Learned(net.R1, "172.16.0.0/24") is null or { IsUnreachable: true });
+    }
+
+    [Fact]
+    // Purpose: a way around a broken cable - three routers in a triangle; the direct cable is unplugged and soon the
+    //          letters go the other way.
+    public void In_a_triangle_the_way_goes_around_a_broken_cable()
+    {
+        //   R1 G0/0 10.0.12.1 ── 10.0.12.2 R2 ;  R1 G0/1 10.0.13.1 ── 10.0.13.3 R3 ;  R2 10.0.23.2 ── 10.0.23.3 R3
+        //   R3 also has 172.16.0.1/24 (on a subinterface of its port to R2 - so it does not need a third cable)
+        var network = new Network("Triangle");
+        var r1 = (Router)Add(network, DeviceType.Router, "A");
+        var r2 = (Router)Add(network, DeviceType.Router, "B");
+        var r3 = (Router)Add(network, DeviceType.Router, "C");
+        var (a1, b1) = Cable(network, r1, r2, crossover: true);
+        var (a2, c1) = Cable(network, r1, r3, crossover: true);
+        var (b2, c2) = Cable(network, r2, r3, crossover: true);
+        SetIp(a1, "10.0.12.1/24"); SetIp(b1, "10.0.12.2/24");
+        SetIp(a2, "10.0.13.1/24"); SetIp(c1, "10.0.13.3/24");
+        SetIp(b2, "10.0.23.2/24"); SetIp(c2, "10.0.23.3/24");
+        SetIp(r3.AddSubinterface(c2, 50), "172.16.0.1/24");
+        foreach (var router in new[] { r1, r2, r3 })
+            EnableEverywhere(router);
+
+        var engine = new SimulationEngine(action => action());
+        engine.Ticked += (_, now) => { foreach (var router in new[] { r1, r2, r3 }) router.OnTick(now, engine); };
+        void Run(double seconds) { var end = engine.SimulationTime + TimeSpan.FromSeconds(seconds); while (engine.SimulationTime < end) engine.Tick(); }
+
+        Run(65);
+        Assert.Equal("10.0.13.3", Learned(r1, "172.16.0.0/24")!.NextHop.ToString());   // straight to C, distance 1
+
+        network.RemoveConnection(a2.Connection!);
+        Run(35);
+
+        var line = Learned(r1, "172.16.0.0/24")!;
+        Assert.Equal("10.0.12.2", line.NextHop.ToString());                            // around, through B
+        Assert.Equal(2, line.Metric);
+
+        var ping = new PingSession(r1, r1.Ip, IPv4Address.Parse("172.16.0.1"), identifier: 1);
+        engine.Ticked += (_, now) => ping.OnTick(now);
+        ping.Start(engine, engine.SimulationTime);
+        for (int i = 0; i < 2000 && !ping.IsFinished; i++)
+            engine.Tick();
+        Assert.Equal(4, ping.Received);
+    }
+
+    [Fact]
+    // Purpose: the loop protection state is saved with the project (on when an older save has none).
+    public void Loop_protection_is_saved()
+    {
+        var net = new Chain();
+        net.R1.Rip.SetLoopProtection(false);
+
+        var snapshot = NetworkSnapshotWriter.ToSnapshot(net.Network, new Dictionary<EntityId, (double X, double Y)>());
+        var reader = NetworkSnapshotReader.FromSnapshot(snapshot);
+        Assert.False(((Router)reader.GetDevice(net.R1.Id)!).Rip.LoopProtection);
+        Assert.True(((Router)reader.GetDevice(net.R2.Id)!).Rip.LoopProtection);
     }
 }

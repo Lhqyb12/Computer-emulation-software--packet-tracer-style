@@ -503,6 +503,30 @@ public sealed class DeviceService : IDeviceService
         return OperationResult.Success();
     }
 
+    // Purpose:       Step 25.3 - turns the loop protection on or off (see IDeviceService).
+    // Precondition:  receives router - a router of the open network; enabled.
+    // Postcondition: returns success (the project is marked "unsaved" when the state changed) or failure + why.
+    public OperationResult SetRouterRipLoopProtection(Router router, bool enabled)
+    {
+        ArgumentNullException.ThrowIfNull(router);   // null is not allowed
+
+        var failure = CheckDeviceInOpenNetwork(router, out _);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        // The same state as now - nothing changed, so nothing to save
+        if (router.Rip.LoopProtection == enabled)
+        {
+            return OperationResult.Success();
+        }
+
+        router.Rip.SetLoopProtection(enabled);
+        _applicationState.MarkCurrentProjectDirty();
+        return OperationResult.Success();
+    }
+
     // ----- VLANs of a switch's ports (step 22) -----
 
     // Purpose:       Changes the VLAN settings of one switch port (see IDeviceService).

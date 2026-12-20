@@ -365,6 +365,11 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
     [ObservableProperty]
     private string? _ripError;
 
+    // Step 25.3: the router's loop protection box. Changing it calls the service (OnRipLoopProtectionChanged) - except while
+    // the panel itself fills it in (_isLoadingRouting)
+    [ObservableProperty]
+    private bool _ripLoopProtection;
+
     // Reads the shown device's live sections again every half second (the switch's MAC table - step 18; the ARP table -
     // step 19; the ping's lines - step 20; the routing table - step 21: a cable unplugged removes its connected line) -
     // so new lines appear, ages go up, and old lines disappear by themselves. It runs only while one of them is shown.
@@ -1622,6 +1627,7 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
             // Fill the box from the router - NOT a user change, so the service is not called (see OnIpRoutingEnabledChanged)
             _isLoadingRouting = true;
             IpRoutingEnabled = router.IpRoutingEnabled;
+            RipLoopProtection = router.Rip.LoopProtection;   // step 25.3
             _isLoadingRouting = false;
 
             RefreshRoutingTable();
@@ -1675,6 +1681,10 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
     {
         if (entry.Kind == RouteKind.Connected)
             return $"directly connected, {entry.Port!.ShortName}";
+
+        // Step 25.3: a learned line that became unreachable waits to be removed
+        if (entry.Kind != RouteKind.Static && entry.Metric >= RipMessage.Unreachable)
+            return $"via {entry.NextHop} - unreachable now (distance 16), removed soon";
 
         if (!entry.IsActive)
             return $"via {entry.NextHop} - not reachable now (no working port in its network)";
@@ -1808,6 +1818,20 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
 
         var result = _deviceService.SetRouterIpRouting(router, value);
         RouteError = result.IsSuccess ? null : result.ErrorMessage;
+    }
+
+    // Purpose:       Step 25.3 - called by CommunityToolkit whenever RipLoopProtection changes - the user ticked or
+    //                cleared the loop protection box.
+    // Precondition:  receives value - the new state.
+    // Postcondition: returns nothing. The router uses the new state (the project is marked "unsaved"), or RipError says
+    //                why not. Nothing happens while the panel itself fills the box in.
+    partial void OnRipLoopProtectionChanged(bool value)
+    {
+        if (_isLoadingRouting || _device is not Router router)
+            return;
+
+        var result = _deviceService.SetRouterRipLoopProtection(router, value);
+        RipError = result.IsSuccess ? null : result.ErrorMessage;
     }
 
     // Purpose:       Reads a mask typed either way: "255.255.255.0", or its length "/24" or "24".

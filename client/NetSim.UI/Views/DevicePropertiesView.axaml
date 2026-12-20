@@ -452,13 +452,18 @@
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
 
+              <!-- Step 25.3: the loop protection. TwoWay = a tick goes back to the view model, which tells the service
+                   (OnRipLoopProtectionChanged) -->
+              <CheckBox Content="Loop protection - split horizon, poison reverse and triggered updates" IsChecked="{Binding RipLoopProtection, Mode=TwoWay}"
+                        ToolTip.Tip="On = bad news spreads at once, and a line is told back to the neighbor it came from with distance 16. Off = to show counting to infinity" />
+
               <!-- Why it was refused - the red box, visible only while RipError has text -->
               <Border Classes="Notification Error"
                       IsVisible="{Binding RipError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                 <TextBlock Text="{Binding RipError}" Classes="Body" TextWrapping="Wrap" />
               </Border>
 
-              <TextBlock Text="The router sends its table to its neighbors at once, and then every 30 seconds while the simulation runs. What it learns appears in the routing table with the letter R."
+              <TextBlock Text="The router sends its table to its neighbors at once, and then every 30 seconds while the simulation runs, and at once when something changes. What it learns appears in the routing table with the letter R. A line not heard of for 180 seconds becomes unreachable (16), and is removed after 240."
                          Classes="Caption" TextWrapping="Wrap" />
 
             </StackPanel>

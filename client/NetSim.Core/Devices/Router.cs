@@ -287,6 +287,7 @@ public class Router : NetworkDevice, IIpDevice
     private const string StaticRoutesKey = "StaticRoutes";   // step 21
     private const string DhcpPoolsKey = "DhcpPools";         // step 23
     private const string RipNetworksKey = "RipNetworks";     // step 25.2
+    private const string RipLoopProtectionKey = "RipLoopProtection";   // step 25.3
 
     // true = the router passes packets between networks (the normal state). On a real Cisco router the command
     // "no ip routing" turns it off. Step 21: while it is off, the router does not pass packets on (it still answers
@@ -312,7 +313,7 @@ public class Router : NetworkDevice, IIpDevice
     // Precondition:  receives settings - the device's settings "bag" in the save, not null.
     // Postcondition: returns nothing. The bag now has "IpRouting" = "true" or "false", and (step 21) "StaticRoutes" =
     //                the static routes as one text, e.g. "172.16.0.0/24>10.0.0.2". Step 25.2: "RipNetworks" = the
-    //                networks RIP is turned on for (not what it learned).
+    //                networks RIP is turned on for (not what it learned); step 25.3: "RipLoopProtection" = "true" or "false".
     // "override" = replaces NetworkDevice's empty version
     protected internal override void SaveSettings(IDictionary<string, string> settings)
     {
@@ -321,6 +322,7 @@ public class Router : NetworkDevice, IIpDevice
         settings[StaticRoutesKey] = Routing.ToSettingsText();   // step 21
         settings[DhcpPoolsKey] = string.Join(";", DhcpServer.Pools.Select(p => p.ToSettingsText()));   // step 23
         settings[RipNetworksKey] = Rip.ToSettingsText();   // step 25.2
+        settings[RipLoopProtectionKey] = Rip.LoopProtection ? "true" : "false";   // step 25.3
     }
 
     // Purpose:       Reads the router's own settings back from the save (step 13).
@@ -329,7 +331,7 @@ public class Router : NetworkDevice, IIpDevice
     //                it keeps its default (true). Step 21: the static routes are the saved ones (none when missing; a
     //                damaged route is skipped). Step 22.2: saved ports named "<port>.<VLAN>" become subinterfaces again.
     //                Step 23: the DHCP pools are the saved ones (a damaged one is skipped). Step 25.2: RIP is on for the
-    //                saved networks (off when missing).
+    //                saved networks (off when missing); step 25.3: the loop protection has the saved state (on when missing).
     protected internal override void LoadSettings(IReadOnlyDictionary<string, string> settings)
     {
         // "TryGetValue" = is the setting in the bag? If yes, its text goes into "text".
@@ -360,5 +362,8 @@ public class Router : NetworkDevice, IIpDevice
         // Step 25.2: the networks RIP is turned on for (an older save has none - RIP is off)
         settings.TryGetValue(RipNetworksKey, out var ripNetworks);
         Rip.LoadSettingsText(ripNetworks);
+
+        // Step 25.3: the loop protection - on unless the save says "false"
+        Rip.SetLoopProtection(!(settings.TryGetValue(RipLoopProtectionKey, out var protection) && bool.TryParse(protection, out var on) && !on));
     }
 }

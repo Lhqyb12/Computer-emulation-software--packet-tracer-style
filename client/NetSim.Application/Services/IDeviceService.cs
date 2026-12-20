@@ -144,6 +144,13 @@ public interface IDeviceService
     //                is on none of the router's ports).
     OperationResult SetRouterRipNetwork(Router router, NetworkPrefix prefix, bool enabled);
 
+    // Purpose:       Step 25.3 - turns a router's RIP loop protection (triggered updates, split horizon, poison reverse) on
+    //                or off.
+    // Precondition:  receives router - a router of the open network; enabled - the new state.
+    // Postcondition: returns an OperationResult: success (the project is marked "unsaved" when the state changed), or
+    //                failure + why (InvalidState / NotFound as above).
+    OperationResult SetRouterRipLoopProtection(Router router, bool enabled);
+
     // ----- VLANs of a switch's ports (step 22) -----
 
     // Purpose:       Changes the VLAN settings of one switch port: Access in one VLAN, or Trunk with the VLANs it lets
