@@ -8,4 +8,5 @@ public enum IpProtocol : byte
     Icmp = 1,   // checking and reporting messages - ping (step 20)
     Tcp = 6,    // step 25: a connection ("a phone call") - every piece acknowledged, lost ones sent again (web pages)
     Udp = 17,   // step 23: short messages without a connection - DHCP and DNS ride on it
+    Ospf = 89,  // step 25.5: OSPF - the "map" routing protocol rides straight on IP (no UDP, no port)
 }

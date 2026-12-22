@@ -42,6 +42,10 @@ public abstract class RoutingProtocol
     // What it learned so far
     public abstract IReadOnlyCollection<LearnedRoute> Routes { get; }
 
+    // Step 25.7: do its lines have an age worth showing ("heard 3 s ago")? RIP's do; OSPF works its lines out again all
+    // the time, so they have none. "virtual" = a kind may give another answer
+    public virtual bool ShowsAge => false;
+
     // The networks it is turned on for (read only - change them with Enable / Disable)
     public IReadOnlyList<NetworkPrefix> EnabledNetworks => _enabledNetworks;
 

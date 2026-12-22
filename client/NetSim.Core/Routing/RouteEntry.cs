@@ -13,7 +13,8 @@ public sealed record RouteEntry(
     IPv4Address? NextHop,       // the next router - null for a connected network
     StaticRoute? Static,        // the static route itself (so the screen can remove it) - null for the other kinds
     int Metric = 0,             // step 25.2: how many routers are on the way (RIP) - 0 for the other kinds
-    bool IsOverruled = false)   // step 25.2: true = a more trusted line knows the same network, so this one is not used
+    bool IsOverruled = false,   // step 25.2: true = a more trusted line knows the same network, so this one is not used
+    TimeSpan? LastHeard = null) // step 25.4: when a learned line was last heard of (simulation time) - null for C and S
 {
     // Can the line be used for routing right now? A connected line always can; another line only while its next hop is in
     // the network of a working port (otherwise it waits, greyed out)

@@ -39,6 +39,7 @@ public class Router : NetworkDevice, IIpDevice
         Ip = BuildIp();   // step 21
         DhcpServer = BuildDhcpServer();   // step 23
         Rip = BuildRip();                 // step 25.2
+        Ospf = BuildOspf();               // step 25.5
     }
 
     // Purpose: Builds a Router with a saved id - only for loading a saved network.
@@ -50,6 +51,7 @@ public class Router : NetworkDevice, IIpDevice
         Ip = BuildIp();   // step 21
         DhcpServer = BuildDhcpServer();   // step 23
         Rip = BuildRip();                 // step 25.2
+        Ospf = BuildOspf();               // step 25.5
     }
 
     // Purpose:       Step 21 - builds the router's IP code, with the routing table as its "where first?" rule. (A property
@@ -87,6 +89,20 @@ public class Router : NetworkDevice, IIpDevice
         var rip = new RipProcess(this, Ip);
         Routing.AddProtocol(rip);
         return rip;
+    }
+
+    // Steps 25.5-25.7: the router's OSPF program - it builds a map of the whole network with the other OSPF routers, and
+    // works out the cheapest ways. Turned off until the user turns it on for a network (saved with the project)
+    public OspfProcess Ospf { get; }
+
+    // Purpose:       Step 25.5 - builds the router's OSPF program and connects it to the routing table (like BuildRip).
+    // Precondition:  receives nothing. Ip and Routing are already built.
+    // Postcondition: returns the OSPF program (on for no network).
+    private OspfProcess BuildOspf()
+    {
+        var ospf = new OspfProcess(this, Ip);
+        Routing.AddProtocol(ospf);
+        return ospf;
     }
 
     // Purpose:       Step 25.2 - one tick of the clock: every routing protocol sends what it is time to send.
@@ -288,6 +304,10 @@ public class Router : NetworkDevice, IIpDevice
     private const string DhcpPoolsKey = "DhcpPools";         // step 23
     private const string RipNetworksKey = "RipNetworks";     // step 25.2
     private const string RipLoopProtectionKey = "RipLoopProtection";   // step 25.3
+    private const string RipFastTimersKey = "RipFastTimers";           // step 25.4
+    private const string OspfNetworksKey = "OspfNetworks";             // step 25.7
+    private const string OspfRouterIdKey = "OspfRouterId";             // step 25.7
+    private const string OspfCostsKey = "OspfCosts";                   // step 25.7
 
     // true = the router passes packets between networks (the normal state). On a real Cisco router the command
     // "no ip routing" turns it off. Step 21: while it is off, the router does not pass packets on (it still answers
@@ -313,7 +333,8 @@ public class Router : NetworkDevice, IIpDevice
     // Precondition:  receives settings - the device's settings "bag" in the save, not null.
     // Postcondition: returns nothing. The bag now has "IpRouting" = "true" or "false", and (step 21) "StaticRoutes" =
     //                the static routes as one text, e.g. "172.16.0.0/24>10.0.0.2". Step 25.2: "RipNetworks" = the
-    //                networks RIP is turned on for (not what it learned); step 25.3: "RipLoopProtection" = "true" or "false".
+    //                networks RIP is turned on for (not what it learned); step 25.3: "RipLoopProtection" = "true" or "false"; step 25.4: "RipFastTimers" too; step 25.7: "OspfNetworks",
+    //                "OspfRouterId" ("" = automatic) and "OspfCosts" (the typed costs).
     // "override" = replaces NetworkDevice's empty version
     protected internal override void SaveSettings(IDictionary<string, string> settings)
     {
@@ -323,6 +344,10 @@ public class Router : NetworkDevice, IIpDevice
         settings[DhcpPoolsKey] = string.Join(";", DhcpServer.Pools.Select(p => p.ToSettingsText()));   // step 23
         settings[RipNetworksKey] = Rip.ToSettingsText();   // step 25.2
         settings[RipLoopProtectionKey] = Rip.LoopProtection ? "true" : "false";   // step 25.3
+        settings[RipFastTimersKey] = Rip.FastTimers ? "true" : "false";           // step 25.4
+        settings[OspfNetworksKey] = Ospf.ToSettingsText();                        // step 25.7
+        settings[OspfRouterIdKey] = Ospf.ManualRouterId?.ToString() ?? "";         // "" = automatic
+        settings[OspfCostsKey] = Ospf.CostsToSettingsText();
     }
 
     // Purpose:       Reads the router's own settings back from the save (step 13).
@@ -331,7 +356,9 @@ public class Router : NetworkDevice, IIpDevice
     //                it keeps its default (true). Step 21: the static routes are the saved ones (none when missing; a
     //                damaged route is skipped). Step 22.2: saved ports named "<port>.<VLAN>" become subinterfaces again.
     //                Step 23: the DHCP pools are the saved ones (a damaged one is skipped). Step 25.2: RIP is on for the
-    //                saved networks (off when missing); step 25.3: the loop protection has the saved state (on when missing).
+    //                saved networks (off when missing); step 25.3: the loop protection has the saved state (on when missing); step 25.4:
+    //                so has the demo mode (off when missing). Step 25.7: OSPF's networks, Router ID and typed costs (a
+    //                damaged value is skipped - OSPF off, the Router ID automatic, the default costs).
     protected internal override void LoadSettings(IReadOnlyDictionary<string, string> settings)
     {
         // "TryGetValue" = is the setting in the bag? If yes, its text goes into "text".
@@ -365,5 +392,22 @@ public class Router : NetworkDevice, IIpDevice
 
         // Step 25.3: the loop protection - on unless the save says "false"
         Rip.SetLoopProtection(!(settings.TryGetValue(RipLoopProtectionKey, out var protection) && bool.TryParse(protection, out var on) && !on));
+
+        // Step 25.4: the demo mode - off unless the save says "true"
+        Rip.SetFastTimers(settings.TryGetValue(RipFastTimersKey, out var fast) && bool.TryParse(fast, out var isFast) && isFast);
+
+        // Step 25.7: OSPF - its networks, the typed costs, and its Router ID (when it is a valid one)
+        settings.TryGetValue(OspfNetworksKey, out var ospfNetworks);
+        Ospf.LoadSettingsText(ospfNetworks);
+        Ospf.LoadCostsSettingsText(settings.TryGetValue(OspfCostsKey, out var costs) ? costs : null);
+
+        try
+        {
+            Ospf.SetManualRouterId(settings.TryGetValue(OspfRouterIdKey, out var id) && IPv4Address.TryParse(id, out var address) ? address : null);
+        }
+        catch (DomainException)
+        {
+            Ospf.SetManualRouterId(null);   // a saved value that can't be a Router ID - automatic
+        }
     }
 }

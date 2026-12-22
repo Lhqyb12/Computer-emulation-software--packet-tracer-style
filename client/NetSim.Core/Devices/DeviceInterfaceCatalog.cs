@@ -16,11 +16,13 @@ public static class DeviceInterfaceCatalog
     //          "[ ... ]" = a ready-made list; "switch" = pick the part that matches the kind
     public static IReadOnlyList<InterfaceDefinition> For(DeviceType deviceType) => deviceType switch
     {
-        // A router: two Gigabit ports and one serial port
+        // A router: three Gigabit ports (step 25.7 added the third, like a Cisco 2911 - so a router in a triangle of
+        // routers still has a port for its own network) and one serial port
         DeviceType.Router =>
         [
             new InterfaceDefinition("GigabitEthernet0/0", InterfaceType.GigabitEthernet),
             new InterfaceDefinition("GigabitEthernet0/1", InterfaceType.GigabitEthernet),
+            new InterfaceDefinition("GigabitEthernet0/2", InterfaceType.GigabitEthernet),
             new InterfaceDefinition("Serial0/0", InterfaceType.Serial),
         ],
 

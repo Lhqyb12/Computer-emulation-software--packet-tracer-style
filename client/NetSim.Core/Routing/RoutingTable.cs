@@ -124,7 +124,7 @@ public sealed class RoutingTable : INextHopResolver
             .SelectMany(p => p.Routes, (p, r) => new RouteEntry(
                 p.Kind, r.Prefix.Network, r.Prefix.Mask,
                 r.IsUnreachable ? null : PortTowards(usable, r.NextHop),   // step 25.3: an unreachable line is never used
-                r.NextHop, Static: null, r.Metric));
+                r.NextHop, Static: null, r.Metric, LastHeard: p.ShowsAge ? r.LastHeard : null));
 
         foreach (var line in learned)
         {

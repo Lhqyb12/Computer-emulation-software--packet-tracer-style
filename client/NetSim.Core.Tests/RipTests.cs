@@ -552,4 +552,72 @@ public class RipTests
         Assert.False(((Router)reader.GetDevice(net.R1.Id)!).Rip.LoopProtection);
         Assert.True(((Router)reader.GetDevice(net.R2.Id)!).Rip.LoopProtection);
     }
+
+    // ----- Step 25.4: neighbors, "send now", the demo mode -----
+
+    [Fact]
+    // Purpose: every router knows its RIP neighbors, and forgets one that stopped speaking.
+    public void Routers_know_their_RIP_neighbors()
+    {
+        var net = new Chain();
+        net.Run(35);
+
+        Assert.Equal(["10.0.12.1", "10.0.23.3"], net.R2.Rip.Neighbors.Select(n => n.Address.ToString()).OrderBy(a => a));
+        Assert.Equal(net.R2ToR1, net.R2.Rip.Neighbors.Single(n => n.Address.ToString() == "10.0.12.1").Port);
+
+        net.R1.SetIpRouting(false);   // R1 stops talking
+        net.Run(245);
+        Assert.Equal(["10.0.23.3"], net.R2.Rip.Neighbors.Select(n => n.Address.ToString()));
+    }
+
+    [Fact]
+    // Purpose: "send update now" sends at the next tick, without waiting for the 30 seconds.
+    public void Send_now_sends_at_the_next_tick()
+    {
+        var net = new Chain(rip: false);
+        net.R1.Rip.Enable(Prefix("10.0.12.0/24"));
+        net.Run(2);
+        net.Sent.Clear();
+
+        net.R1.Rip.SendNow();
+        net.Engine.Tick();
+        Assert.Single(net.Sent, s => s.Device == net.R1);
+    }
+
+    [Fact]
+    // Purpose: the demo mode - updates every 5 seconds, unreachable after 30, removed after 40.
+    public void The_demo_mode_makes_every_time_6_times_shorter()
+    {
+        var net = new Chain(rip: false);
+        net.R1.Rip.Enable(Prefix("10.0.12.0/24"));
+        net.R1.Rip.SetFastTimers(true);
+        net.Run(1);
+        net.Sent.Clear();
+        net.Run(20);
+        Assert.Equal(4, net.Sent.Count(s => s.Device == net.R1));   // every 5 seconds
+
+        net.TellR1("8.8.8.0/24", 2);
+        net.Run(31);
+        Assert.True(Learned(net.R1, "8.8.8.0/24")!.IsUnreachable);
+        net.Run(10);
+        Assert.Null(Learned(net.R1, "8.8.8.0/24"));
+    }
+
+    [Fact]
+    // Purpose: a learned line in the routing table carries when it was heard of; the demo mode is saved.
+    public void Learned_lines_carry_their_time_and_the_demo_mode_is_saved()
+    {
+        var net = new Chain();
+        net.R1.Rip.SetFastTimers(true);
+        net.Run(12);
+
+        var line = net.R1.Routing.GetEntries(net.R1.Interfaces).First(e => e.Kind == RouteKind.Rip);
+        Assert.NotNull(line.LastHeard);
+        Assert.Null(net.R1.Routing.GetEntries(net.R1.Interfaces).First(e => e.Kind == RouteKind.Connected).LastHeard);
+
+        var snapshot = NetworkSnapshotWriter.ToSnapshot(net.Network, new Dictionary<EntityId, (double X, double Y)>());
+        var reader = NetworkSnapshotReader.FromSnapshot(snapshot);
+        Assert.True(((Router)reader.GetDevice(net.R1.Id)!).Rip.FastTimers);
+        Assert.False(((Router)reader.GetDevice(net.R2.Id)!).Rip.FastTimers);
+    }
 }

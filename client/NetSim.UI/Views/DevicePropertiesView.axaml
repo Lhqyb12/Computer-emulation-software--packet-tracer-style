@@ -423,7 +423,7 @@
                 <TextBlock Text="{Binding RouteError}" Classes="Body" TextWrapping="Wrap" />
               </Border>
 
-              <TextBlock Text="C = a network on one of the router's ports (it appears by itself). S = a static route you added. R = learned from another router with RIP. 0.0.0.0/0 = the default route (everything else)."
+              <TextBlock Text="C = a network on one of the router's ports (it appears by itself). S = a static route you added. R = learned from another router with RIP. O = worked out from the OSPF map. 0.0.0.0/0 = the default route (everything else)."
                          Classes="Caption" TextWrapping="Wrap" />
 
             </StackPanel>
@@ -441,9 +441,9 @@
 
               <!-- One box per network of the router. Mode=OneWay = the box only SHOWS the state; a click calls the command,
                    and the command asks the router to change -->
-              <ItemsControl ItemsSource="{Binding RipNetworkRows}">
+              <ItemsControl ItemsSource="{Binding ProtocolNetworkRows}">
                 <ItemsControl.ItemTemplate>
-                  <DataTemplate DataType="vm:RipNetworkRow">
+                  <DataTemplate DataType="vm:ProtocolNetworkRow">
                     <CheckBox Content="{Binding Text}" IsChecked="{Binding IsEnabled, Mode=OneWay}"
                               Command="{Binding $parent[ItemsControl].((vm:DevicePropertiesViewModel)DataContext).ToggleRipNetworkCommand}"
                               CommandParameter="{Binding}"
@@ -457,13 +457,115 @@
               <CheckBox Content="Loop protection - split horizon, poison reverse and triggered updates" IsChecked="{Binding RipLoopProtection, Mode=TwoWay}"
                         ToolTip.Tip="On = bad news spreads at once, and a line is told back to the neighbor it came from with distance 16. Off = to show counting to infinity" />
 
+              <!-- Step 25.4: the demo mode - every time 6 times shorter -->
+              <CheckBox Content="Demo mode - update every 5 s, unreachable after 30 s, removed after 40 s" IsChecked="{Binding RipFastTimers, Mode=TwoWay}"
+                        ToolTip.Tip="Off = the real times (30 / 180 / 240 seconds). Tick it on every router of the demo" />
+
+              <!-- Step 25.4: tell the table now, without waiting -->
+              <Button Content="Send update now" Classes="Secondary" HorizontalAlignment="Left" Command="{Binding SendRipUpdateNowCommand}"
+                      ToolTip.Tip="The router tells its neighbors its table at once" />
+
+              <!-- Step 25.4: the neighbors - one line each -->
+              <TextBlock Text="Neighbors" Classes="Label" />
+              <TextBlock Text="No neighbor yet - no RIP update arrived from another router." Classes="Caption" TextWrapping="Wrap"
+                         IsVisible="{Binding !HasRipNeighbors}" />
+              <ItemsControl ItemsSource="{Binding RipNeighborLines}" IsVisible="{Binding HasRipNeighbors}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="x:String">
+                    <TextBlock Text="{Binding}" Classes="Caption" />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+
               <!-- Why it was refused - the red box, visible only while RipError has text -->
               <Border Classes="Notification Error"
                       IsVisible="{Binding RipError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                 <TextBlock Text="{Binding RipError}" Classes="Body" TextWrapping="Wrap" />
               </Border>
 
-              <TextBlock Text="The router sends its table to its neighbors at once, and then every 30 seconds while the simulation runs, and at once when something changes. What it learns appears in the routing table with the letter R. A line not heard of for 180 seconds becomes unreachable (16), and is removed after 240."
+              <TextBlock Text="The router sends its table to its neighbors at once, and then every 30 seconds (5 in demo mode) while the simulation runs, and at once when something changes. What it learns appears in the routing table with the letter R. A line not heard of for 180 seconds becomes unreachable (16), and is removed after 240."
+                         Classes="Caption" TextWrapping="Wrap" />
+
+            </StackPanel>
+          </Border>
+
+          <!-- ===== Section: OSPF (step 25.7) - every router gets the map of the whole network and works out the cheapest
+               way. IsVisible = IsRouter: shown only for a router -->
+          <TextBlock Text="OSPF (DYNAMIC ROUTING BY A MAP)" Classes="Label" IsVisible="{Binding IsRouter}" />
+          <Border Classes="GroupContainer" IsVisible="{Binding IsRouter}">
+            <StackPanel Spacing="{DynamicResource Space.SM}">
+
+              <TextBlock Text="Turn OSPF on for these networks:" Classes="Caption" TextWrapping="Wrap" IsVisible="{Binding HasRipNetworks}" />
+              <TextBlock Text="No network yet. Give a port an IP address first." Classes="Caption" TextWrapping="Wrap"
+                         IsVisible="{Binding !HasRipNetworks}" />
+
+              <!-- One box per network - like RIP's, with OSPF's command -->
+              <ItemsControl ItemsSource="{Binding OspfNetworkRows}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="vm:ProtocolNetworkRow">
+                    <CheckBox Content="{Binding Text}" IsChecked="{Binding IsEnabled, Mode=OneWay}"
+                              Command="{Binding $parent[ItemsControl].((vm:DevicePropertiesViewModel)DataContext).ToggleOspfNetworkCommand}"
+                              CommandParameter="{Binding}"
+                              ToolTip.Tip="On = the router says Hello in this network, and puts it on the map" />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+
+              <!-- The Router ID: shown, and typed (empty = automatic) -->
+              <TextBlock Text="{Binding OspfRouterIdText}" Classes="Caption" TextWrapping="Wrap" />
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox Grid.Column="0" Text="{Binding OspfRouterIdInput, Mode=TwoWay}" PlaceholderText="Router ID, e.g. 1.1.1.1 (empty = automatic)" MaxLength="15" />
+                <Button Grid.Column="1" Content="Apply" Classes="Secondary" Command="{Binding ApplyOspfRouterIdCommand}" />
+              </Grid>
+
+              <!-- The costs: one line per port, and a cost typed for a picked port (empty = the default) -->
+              <TextBlock Text="Costs (100 divided by the speed in Mbps, at least 1)" Classes="Label" />
+              <ItemsControl ItemsSource="{Binding OspfCostLines}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="x:String">
+                    <TextBlock Text="{Binding}" Classes="Caption" />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <Grid ColumnDefinitions="*,80,Auto" ColumnSpacing="8">
+                <ComboBox Grid.Column="0" ItemsSource="{Binding OspfPortNames}" SelectedItem="{Binding OspfSelectedPortName, Mode=TwoWay}"
+                          HorizontalAlignment="Stretch" PlaceholderText="Port" />
+                <TextBox Grid.Column="1" Text="{Binding OspfCostInput, Mode=TwoWay}" PlaceholderText="Cost" MaxLength="5" />
+                <Button Grid.Column="2" Content="Apply" Classes="Secondary" Command="{Binding ApplyOspfCostCommand}"
+                        ToolTip.Tip="A bigger cost = a slower link: OSPF avoids it. Empty = the default" />
+              </Grid>
+
+              <!-- Why it was refused - the red box, visible only while OspfError has text -->
+              <Border Classes="Notification Error"
+                      IsVisible="{Binding OspfError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock Text="{Binding OspfError}" Classes="Body" TextWrapping="Wrap" />
+              </Border>
+
+              <!-- The neighbors -->
+              <TextBlock Text="Neighbors" Classes="Label" />
+              <TextBlock Text="No neighbor yet - no Hello arrived from another router." Classes="Caption" TextWrapping="Wrap"
+                         IsVisible="{Binding !HasOspfNeighbors}" />
+              <ItemsControl ItemsSource="{Binding OspfNeighborLines}" IsVisible="{Binding HasOspfNeighbors}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="x:String">
+                    <TextBlock Text="{Binding}" Classes="Caption" TextWrapping="Wrap" />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+
+              <!-- The map: one letter per router -->
+              <TextBlock Text="The map (one letter per router)" Classes="Label" />
+              <TextBlock Text="Empty - OSPF is off, or no letter arrived yet." Classes="Caption" TextWrapping="Wrap"
+                         IsVisible="{Binding !HasOspfDatabase}" />
+              <ItemsControl ItemsSource="{Binding OspfDatabaseLines}" IsVisible="{Binding HasOspfDatabase}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="x:String">
+                    <TextBlock Text="{Binding}" Classes="Caption" TextWrapping="Wrap" />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+
+              <TextBlock Text="Hello every 10 seconds; a neighbor not heard for 40 seconds is gone. What OSPF works out appears in the routing table with the letter O - it beats R (110 is more trusted than 120)."
                          Classes="Caption" TextWrapping="Wrap" />
 
             </StackPanel>

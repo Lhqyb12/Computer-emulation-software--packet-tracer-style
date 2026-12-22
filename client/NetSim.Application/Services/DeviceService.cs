@@ -464,15 +464,7 @@ public sealed class DeviceService : IDeviceService
     public IReadOnlyList<(NetworkPrefix Prefix, bool IsEnabled)> GetRipNetworks(Router router)
     {
         ArgumentNullException.ThrowIfNull(router);   // null is not allowed
-
-        // The networks of the ports ("OfType" drops the ports with no address), and those RIP is on for already.
-        // "Union" = both lists together, each network once
-        return router.Interfaces.Select(NetworkPrefix.OfPort).OfType<NetworkPrefix>()
-            .Union(router.Rip.EnabledNetworks)
-            .OrderBy(p => p.Network.Value)
-            .ThenBy(p => p.Mask.PrefixLength)
-            .Select(p => (p, router.Rip.EnabledNetworks.Contains(p)))
-            .ToList();
+        return ProtocolNetworks(router, router.Rip);   // step 25.7: shared with OSPF
     }
 
     // Purpose:       Turns RIP on or off for one network of a router (see IDeviceService).
@@ -481,26 +473,7 @@ public sealed class DeviceService : IDeviceService
     public OperationResult SetRouterRipNetwork(Router router, NetworkPrefix prefix, bool enabled)
     {
         ArgumentNullException.ThrowIfNull(router);   // null is not allowed
-
-        var failure = CheckDeviceInOpenNetwork(router, out _);
-        if (failure is not null)
-        {
-            return failure;
-        }
-
-        // RIP works on the router's own networks only
-        if (enabled && !router.Interfaces.Any(p => NetworkPrefix.OfPort(p) == prefix))
-        {
-            return OperationResult.Failure(OperationErrorType.ValidationError, $"{prefix} is not a network of one of this router's ports.");
-        }
-
-        // "true" from Enable / Disable = the state really changed - so there is something to save
-        if (enabled ? router.Rip.Enable(prefix) : router.Rip.Disable(prefix))
-        {
-            _applicationState.MarkCurrentProjectDirty();
-        }
-
-        return OperationResult.Success();
+        return SetProtocolNetwork(router, router.Rip, prefix, enabled);   // step 25.7: shared with OSPF
     }
 
     // Purpose:       Step 25.3 - turns the loop protection on or off (see IDeviceService).
@@ -524,6 +497,191 @@ public sealed class DeviceService : IDeviceService
 
         router.Rip.SetLoopProtection(enabled);
         _applicationState.MarkCurrentProjectDirty();
+        return OperationResult.Success();
+    }
+
+    // Purpose:       Step 25.4 - turns the demo mode on or off (see IDeviceService).
+    // Precondition:  receives router - a router of the open network; enabled.
+    // Postcondition: returns success (the project is marked "unsaved" when the state changed) or failure + why.
+    public OperationResult SetRouterRipFastTimers(Router router, bool enabled)
+    {
+        ArgumentNullException.ThrowIfNull(router);   // null is not allowed
+
+        var failure = CheckDeviceInOpenNetwork(router, out _);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        // The same state as now - nothing changed, so nothing to save
+        if (router.Rip.FastTimers == enabled)
+        {
+            return OperationResult.Success();
+        }
+
+        router.Rip.SetFastTimers(enabled);
+        _applicationState.MarkCurrentProjectDirty();
+        return OperationResult.Success();
+    }
+
+    // Purpose:       Step 25.4 - "send an update now" (see IDeviceService).
+    // Precondition:  receives router - a router of the open network.
+    // Postcondition: returns success (the update goes out at the next tick) or failure + why.
+    public OperationResult SendRipUpdateNow(Router router)
+    {
+        ArgumentNullException.ThrowIfNull(router);   // null is not allowed
+
+        var failure = CheckDeviceInOpenNetwork(router, out _);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        if (!router.Rip.IsRunning)
+        {
+            return OperationResult.Failure(OperationErrorType.InvalidState, "RIP is off on this router - tick at least one network first.");
+        }
+
+        router.Rip.SendNow();
+        return OperationResult.Success();
+    }
+
+    // Purpose:       Step 25.4 - the RIP neighbors of a router (see IDeviceService).
+    // Precondition:  receives router (not null). On the UI thread.
+    // Postcondition: returns them, sorted by address.
+    public IReadOnlyList<RipNeighbor> GetRipNeighbors(Router router)
+    {
+        ArgumentNullException.ThrowIfNull(router);   // null is not allowed
+        return router.Rip.Neighbors.OrderBy(n => n.Address.Value).ToList();
+    }
+
+    // ----- OSPF (step 25.7) -----
+
+    // Purpose:       The networks OSPF can be turned on for (see IDeviceService).
+    // Precondition:  receives router (not null). On the UI thread.
+    // Postcondition: returns them with their state.
+    public IReadOnlyList<(NetworkPrefix Prefix, bool IsEnabled)> GetOspfNetworks(Router router)
+    {
+        ArgumentNullException.ThrowIfNull(router);   // null is not allowed
+        return ProtocolNetworks(router, router.Ospf);
+    }
+
+    // Purpose:       Turns OSPF on or off for one network (see IDeviceService).
+    // Precondition:  receives router; prefix; enabled.
+    // Postcondition: returns success or failure + why.
+    public OperationResult SetRouterOspfNetwork(Router router, NetworkPrefix prefix, bool enabled)
+    {
+        ArgumentNullException.ThrowIfNull(router);   // null is not allowed
+        return SetProtocolNetwork(router, router.Ospf, prefix, enabled);
+    }
+
+    // Purpose:       Sets the Router ID (see IDeviceService).
+    // Precondition:  receives router; routerId - or null = automatic.
+    // Postcondition: returns success (the project is marked "unsaved") or failure + why.
+    public OperationResult SetRouterOspfRouterId(Router router, IPv4Address? routerId)
+    {
+        ArgumentNullException.ThrowIfNull(router);   // null is not allowed
+
+        var failure = CheckDeviceInOpenNetwork(router, out _);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        // "try" = Core refuses a bad Router ID with a DomainException (and the reason)
+        try
+        {
+            router.Ospf.SetManualRouterId(routerId);
+        }
+        catch (DomainException ex)
+        {
+            return OperationResult.Failure(OperationErrorType.ValidationError, ex.Message);
+        }
+
+        _applicationState.MarkCurrentProjectDirty();
+        return OperationResult.Success();
+    }
+
+    // Purpose:       Sets a port's cost (see IDeviceService).
+    // Precondition:  receives router; port; cost - or null = the default.
+    // Postcondition: returns success (the project is marked "unsaved") or failure + why.
+    public OperationResult SetRouterOspfCost(Router router, NetworkInterface port, int? cost)
+    {
+        ArgumentNullException.ThrowIfNull(router);   // null is not allowed
+        ArgumentNullException.ThrowIfNull(port);
+
+        var failure = CheckDeviceInOpenNetwork(router, out _);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        try
+        {
+            router.Ospf.SetCost(port, cost);
+        }
+        catch (DomainException ex)
+        {
+            return OperationResult.Failure(OperationErrorType.ValidationError, ex.Message);
+        }
+
+        _applicationState.MarkCurrentProjectDirty();
+        return OperationResult.Success();
+    }
+
+    // Purpose:       The OSPF neighbors (see IDeviceService).
+    // Precondition:  receives router (not null).
+    // Postcondition: returns them sorted by Router ID.
+    public IReadOnlyList<OspfNeighbor> GetOspfNeighbors(Router router)
+    {
+        ArgumentNullException.ThrowIfNull(router);   // null is not allowed
+        return router.Ospf.Neighbors.OrderBy(n => n.RouterId.Value).ToList();
+    }
+
+    // Purpose:       The OSPF map (see IDeviceService).
+    // Precondition:  receives router (not null).
+    // Postcondition: returns one letter per router, sorted by Router ID.
+    public IReadOnlyList<OspfLsa> GetOspfDatabase(Router router)
+    {
+        ArgumentNullException.ThrowIfNull(router);   // null is not allowed
+        return router.Ospf.Database.OrderBy(l => l.RouterId.Value).ToList();
+    }
+
+    // Purpose:       Step 25.7 - the networks a routing protocol can be turned on for, and whether it is on (shared by RIP
+    //                and OSPF - 🧩 the protocol is given as a RoutingProtocol, whichever kind it is).
+    // Precondition:  receives router; protocol - one of its protocols.
+    // Postcondition: returns the networks of the router's ports and those the protocol is on for, sorted by network.
+    private static IReadOnlyList<(NetworkPrefix Prefix, bool IsEnabled)> ProtocolNetworks(Router router, RoutingProtocol protocol) =>
+        router.Interfaces.Select(NetworkPrefix.OfPort).OfType<NetworkPrefix>()
+            .Union(protocol.EnabledNetworks)              // "Union" = both lists together, each network once
+            .OrderBy(p => p.Network.Value)
+            .ThenBy(p => p.Mask.PrefixLength)
+            .Select(p => (p, protocol.EnabledNetworks.Contains(p)))
+            .ToList();
+
+    // Purpose:       Step 25.7 - turns a routing protocol on or off for one network (shared by RIP and OSPF).
+    // Precondition:  receives router - a router of the open network; protocol - one of its protocols; prefix; enabled.
+    // Postcondition: returns success (the project is marked "unsaved" when the state changed) or failure + why.
+    private OperationResult SetProtocolNetwork(Router router, RoutingProtocol protocol, NetworkPrefix prefix, bool enabled)
+    {
+        var failure = CheckDeviceInOpenNetwork(router, out _);
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        // A protocol works on the router's own networks only
+        if (enabled && !router.Interfaces.Any(p => NetworkPrefix.OfPort(p) == prefix))
+        {
+            return OperationResult.Failure(OperationErrorType.ValidationError, $"{prefix} is not a network of one of this router's ports.");
+        }
+
+        // "true" from Enable / Disable = the state really changed - so there is something to save
+        if (enabled ? protocol.Enable(prefix) : protocol.Disable(prefix))
+        {
+            _applicationState.MarkCurrentProjectDirty();
+        }
+
         return OperationResult.Success();
     }
 

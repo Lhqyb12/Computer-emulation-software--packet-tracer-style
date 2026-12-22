@@ -151,6 +151,59 @@ public interface IDeviceService
     //                failure + why (InvalidState / NotFound as above).
     OperationResult SetRouterRipLoopProtection(Router router, bool enabled);
 
+    // Purpose:       Step 25.4 - turns a router's RIP demo mode (every time 6 times shorter) on or off.
+    // Precondition:  receives router - a router of the open network; enabled - the new state.
+    // Postcondition: returns an OperationResult: success (the project is marked "unsaved" when the state changed), or
+    //                failure + why (InvalidState / NotFound as above).
+    OperationResult SetRouterRipFastTimers(Router router, bool enabled);
+
+    // Purpose:       Step 25.4 - "send an update now": the router tells its RIP table at the next tick.
+    // Precondition:  receives router - a router of the open network.
+    // Postcondition: returns an OperationResult: success, or failure + why (InvalidState / NotFound as above;
+    //                InvalidState: RIP is not turned on for any network). Nothing is saved - nothing changed.
+    OperationResult SendRipUpdateNow(Router router);
+
+    // Purpose:       Step 25.4 - the neighbor routers a router hears RIP updates from.
+    // Precondition:  receives router (not null).
+    // Postcondition: returns them, sorted by address.
+    IReadOnlyList<RipNeighbor> GetRipNeighbors(Router router);
+
+    // ----- OSPF (step 25.7) -----
+
+    // Purpose:       Gives the networks OSPF can be turned on for on a router, and whether it is on for each one (like
+    //                GetRipNetworks).
+    // Precondition:  receives router (not null).
+    // Postcondition: returns them sorted by network.
+    IReadOnlyList<(NetworkPrefix Prefix, bool IsEnabled)> GetOspfNetworks(Router router);
+
+    // Purpose:       Turns OSPF on or off on a router for one network.
+    // Precondition:  receives router - a router of the open network; prefix; enabled.
+    // Postcondition: returns an OperationResult: success (the project is marked "unsaved" when the state changed), or
+    //                failure + why (InvalidState / NotFound as above; ValidationError: a network on none of its ports).
+    OperationResult SetRouterOspfNetwork(Router router, NetworkPrefix prefix, bool enabled);
+
+    // Purpose:       Sets a router's OSPF Router ID by hand, or back to automatic.
+    // Precondition:  receives router - a router of the open network; routerId - an address, or null = automatic.
+    // Postcondition: returns an OperationResult: success (the project is marked "unsaved"), or failure + why
+    //                (ValidationError: an address that can't be a Router ID).
+    OperationResult SetRouterOspfRouterId(Router router, IPv4Address? routerId);
+
+    // Purpose:       Sets the OSPF cost of a router's port by hand, or back to its default.
+    // Precondition:  receives router - a router of the open network; port - one of its ports; cost - 1 to 65535, or null.
+    // Postcondition: returns an OperationResult: success (the project is marked "unsaved"), or failure + why
+    //                (ValidationError: out of range, or not this router's port).
+    OperationResult SetRouterOspfCost(Router router, NetworkInterface port, int? cost);
+
+    // Purpose:       The OSPF neighbors of a router, sorted by Router ID.
+    // Precondition:  receives router (not null).
+    // Postcondition: returns them.
+    IReadOnlyList<OspfNeighbor> GetOspfNeighbors(Router router);
+
+    // Purpose:       The OSPF map a router holds - one letter (LSA) per router, sorted by Router ID.
+    // Precondition:  receives router (not null).
+    // Postcondition: returns them.
+    IReadOnlyList<OspfLsa> GetOspfDatabase(Router router);
+
     // ----- VLANs of a switch's ports (step 22) -----
 
     // Purpose:       Changes the VLAN settings of one switch port: Access in one VLAN, or Trunk with the VLANs it lets

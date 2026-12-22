@@ -355,7 +355,7 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
     // ----- RIP (step 25.2) - shown for a router -----
 
     // One row per network of the router: its text, and whether RIP is on for it. Filled again by RefreshRip
-    public ObservableCollection<RipNetworkRow> RipNetworkRows { get; } = [];
+    public ObservableCollection<ProtocolNetworkRow> ProtocolNetworkRows { get; } = [];
 
     // Does the router have any network RIP can work on? (false = a line says "give a port an IP address first")
     [ObservableProperty]
@@ -369,6 +369,56 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
     // the panel itself fills it in (_isLoadingRouting)
     [ObservableProperty]
     private bool _ripLoopProtection;
+
+    // Step 25.4: the demo mode box (every time 6 times shorter) - like the loop protection box
+    [ObservableProperty]
+    private bool _ripFastTimers;
+
+    // Step 25.4: one line per RIP neighbor - who, behind which port, how long ago it spoke. Filled again by RefreshRip
+    public ObservableCollection<string> RipNeighborLines { get; } = [];
+
+    // Step 25.4: does the router hear any RIP neighbor? (false = a line says "no neighbor yet")
+    [ObservableProperty]
+    private bool _hasRipNeighbors;
+
+    // ----- OSPF (step 25.7) - shown for a router -----
+
+    // One box per network of the router (the same rows as RIP's)
+    public ObservableCollection<ProtocolNetworkRow> OspfNetworkRows { get; } = [];
+
+    // The Router ID line, e.g. "Router ID: 10.0.13.1 (automatic - the highest address)"
+    [ObservableProperty]
+    private string _ospfRouterIdText = string.Empty;
+
+    // The box for typing a Router ID (empty + Apply = automatic again)
+    [ObservableProperty]
+    private string _ospfRouterIdInput = string.Empty;
+
+    // One line per port with an address: its cost, and whether it was typed
+    public ObservableCollection<string> OspfCostLines { get; } = [];
+
+    // The ports a cost can be typed for (their full names), the one picked, and the typed cost
+    public ObservableCollection<string> OspfPortNames { get; } = [];
+
+    [ObservableProperty]
+    private string? _ospfSelectedPortName;
+
+    [ObservableProperty]
+    private string _ospfCostInput = string.Empty;
+
+    // The neighbors and the map - one line each
+    public ObservableCollection<string> OspfNeighborLines { get; } = [];
+    public ObservableCollection<string> OspfDatabaseLines { get; } = [];
+
+    [ObservableProperty]
+    private bool _hasOspfNeighbors;
+
+    [ObservableProperty]
+    private bool _hasOspfDatabase;
+
+    // Why an OSPF change was refused, or null
+    [ObservableProperty]
+    private string? _ospfError;
 
     // Reads the shown device's live sections again every half second (the switch's MAC table - step 18; the ARP table -
     // step 19; the ping's lines - step 20; the routing table - step 21: a cable unplugged removes its connected line) -
@@ -697,6 +747,7 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         RefreshPing();           // step 20: new lines of a running ping
         RefreshRoutingTable();   // step 21: connected lines come and go with the cables; step 25.2: so do learned ones
         RefreshRip();            // step 25.2: the networks RIP can be turned on for
+        RefreshOspf();           // step 25.7: OSPF's neighbors, map and costs
         RefreshDhcpClient();     // step 23: a DHCP client may have set / taken off an address
         RefreshDhcpServer();     // step 23: the router's leases
         RefreshDns();            // step 24: the last lookup, the DNS cache, a Server's records
@@ -1618,6 +1669,9 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         SubinterfaceVlanInput = string.Empty;
         ClearDhcpPoolInputs();                // step 23: nor its typed pool
         RipError = null;                      // step 25.2: nor its RIP error
+        OspfError = null;                     // step 25.7: nor its OSPF error / typed values
+        OspfRouterIdInput = string.Empty;
+        OspfCostInput = string.Empty;
 
         // "is Router router" = the shown device IS a router - keep it as one in "router"
         if (_device is Router router)
@@ -1628,18 +1682,29 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
             _isLoadingRouting = true;
             IpRoutingEnabled = router.IpRoutingEnabled;
             RipLoopProtection = router.Rip.LoopProtection;   // step 25.3
+            RipFastTimers = router.Rip.FastTimers;           // step 25.4
             _isLoadingRouting = false;
 
             RefreshRoutingTable();
             RefreshRip();          // step 25.2: its RIP networks
+            RefreshOspf();         // step 25.7: its OSPF section
             RefreshDhcpServer();   // step 23: its pools and leases
         }
         else
         {
             IsRouter = false;
             RouteRows.Clear();
-            RipNetworkRows.Clear();    // step 25.2
+            ProtocolNetworkRows.Clear();    // step 25.2
             HasRipNetworks = false;
+            RipNeighborLines.Clear();  // step 25.4
+            HasRipNeighbors = false;
+            OspfNetworkRows.Clear();   // step 25.7
+            OspfCostLines.Clear();
+            OspfPortNames.Clear();
+            OspfNeighborLines.Clear();
+            OspfDatabaseLines.Clear();
+            HasOspfNeighbors = false;
+            HasOspfDatabase = false;
             DhcpPoolRows.Clear();      // step 23
             DhcpBindingRows.Clear();
             HasDhcpBindings = false;
@@ -1677,13 +1742,13 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
     // Precondition:  receives entry - the line.
     // Postcondition: returns e.g. "directly connected, G0/0", "via 10.0.0.2 (G0/1)", "via 10.0.0.2 (G0/1) - distance 2"
     //                (a learned line), and why a line that is not used now waits.
-    private static string RouteDetails(RouteEntry entry)
+    private string RouteDetails(RouteEntry entry)
     {
         if (entry.Kind == RouteKind.Connected)
             return $"directly connected, {entry.Port!.ShortName}";
 
-        // Step 25.3: a learned line that became unreachable waits to be removed
-        if (entry.Kind != RouteKind.Static && entry.Metric >= RipMessage.Unreachable)
+        // Step 25.3: a RIP line that became unreachable waits to be removed
+        if (entry.Kind == RouteKind.Rip && entry.Metric >= RipMessage.Unreachable)
             return $"via {entry.NextHop} - unreachable now (distance 16), removed soon";
 
         if (!entry.IsActive)
@@ -1691,9 +1756,15 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
 
         var text = $"via {entry.NextHop} ({entry.Port!.ShortName})";
 
-        // Step 25.2: a learned line also says how many routers are on the way
-        if (entry.Kind != RouteKind.Static)
+        // Step 25.2: a learned line also says how many routers are on the way; step 25.4: and how long ago it was heard of
+        // (step 25.7: an OSPF line says its cost - OSPF measures speed, not routers)
+        if (entry.Kind == RouteKind.Rip)
             text += $" - distance {entry.Metric}";
+        else if (entry.Kind == RouteKind.Ospf)
+            text += $" - cost {entry.Metric}";
+
+        if (entry.LastHeard is { } heard)
+            text += $", heard {SecondsAgo(heard)} s ago";
 
         return entry.IsOverruled ? $"{text} - not used: a C or S line knows this network" : text;
     }
@@ -1702,7 +1773,7 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
 
     // Purpose:       Reads the shown router's networks again, and whether RIP is on for each one.
     // Precondition:  receives nothing (uses the shown device). On the UI thread.
-    // Postcondition: returns nothing - RipNetworkRows holds one row per network (nothing is rebuilt when the rows are the
+    // Postcondition: returns nothing - ProtocolNetworkRows holds one row per network (nothing is rebuilt when the rows are the
     //                same).
     private void RefreshRip()
     {
@@ -1710,18 +1781,187 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
             return;
 
         var rows = _deviceService.GetRipNetworks(router)
-            .Select(n => new RipNetworkRow(n.Prefix, n.IsEnabled))
+            .Select(n => new ProtocolNetworkRow(n.Prefix, n.IsEnabled))
             .ToList();
 
         HasRipNetworks = rows.Count > 0;
+        RefreshRipNeighbors(router);   // step 25.4
 
         // The same rows as on the screen? (records compare by value) - then leave the list alone (no flicker)
-        if (rows.SequenceEqual(RipNetworkRows))
+        if (rows.SequenceEqual(ProtocolNetworkRows))
             return;
 
-        RipNetworkRows.Clear();
+        ProtocolNetworkRows.Clear();
         foreach (var row in rows)
-            RipNetworkRows.Add(row);
+            ProtocolNetworkRows.Add(row);
+    }
+
+    // Purpose:       Step 25.4 - reads the shown router's RIP neighbors again.
+    // Precondition:  receives router - the shown router. On the UI thread.
+    // Postcondition: returns nothing - RipNeighborLines holds one line per neighbor, e.g. "10.0.12.2 on G0/1 - heard 3 s
+    //                ago" (nothing is rebuilt when the lines are the same).
+    private void RefreshRipNeighbors(Router router)
+    {
+        var lines = _deviceService.GetRipNeighbors(router)
+            .Select(n => $"{n.Address} on {n.Port.ShortName} - heard {SecondsAgo(n.LastHeard)} s ago")
+            .ToList();
+
+        HasRipNeighbors = lines.Count > 0;
+
+        if (lines.SequenceEqual(RipNeighborLines))
+            return;
+
+        RipNeighborLines.Clear();
+        foreach (var line in lines)
+            RipNeighborLines.Add(line);
+    }
+
+    // Purpose:       Step 25.4 - how many whole seconds ago something happened, in simulation time.
+    // Precondition:  receives time - when it happened.
+    // Postcondition: returns the seconds (0 or more).
+    private int SecondsAgo(TimeSpan time) =>
+        Math.Max(0, (int)(_simulation.SimulationTime - time).TotalSeconds);   // "(int)" = drop the part after the point
+
+    // ----- OSPF (step 25.7) -----
+
+    // Purpose:       Reads the shown router's OSPF section again: networks, Router ID, costs, neighbors and map.
+    // Precondition:  receives nothing (uses the shown device). On the UI thread.
+    // Postcondition: returns nothing - every list holds the router's current state (a list is not rebuilt when it did not
+    //                change, so nothing flickers and a picked port stays picked).
+    private void RefreshOspf()
+    {
+        if (_device is not Router router)
+            return;
+
+        var ospf = router.Ospf;
+
+        Replace(OspfNetworkRows, _deviceService.GetOspfNetworks(router).Select(n => new ProtocolNetworkRow(n.Prefix, n.IsEnabled)).ToList());
+
+        // "?.ToString() ?? ..." = the address as text, or a sentence when there is none
+        OspfRouterIdText = ospf.ManualRouterId is { } typed
+            ? $"Router ID: {typed} (typed)"
+            : $"Router ID: {ospf.RouterId?.ToString() ?? "none yet - give a port an IP address"} (automatic - the highest address)";
+
+        // The ports that can carry IP (an address, Ethernet) - their costs
+        var ports = router.Interfaces.Where(p => p.IPv4Configuration is not null && p.MacAddress is not null).ToList();
+        Replace(OspfCostLines, ports.Select(p => $"{p.ShortName}: cost {ospf.CostOf(p)}{(ospf.HasManualCost(p) ? " (typed)" : " (default)")}").ToList());
+        Replace(OspfPortNames, ports.Select(p => p.Name).ToList());
+
+        var neighbors = _deviceService.GetOspfNeighbors(router)
+            .Select(n => $"{n.RouterId} at {n.Address} on {n.Port.ShortName} - {n.State} - Hello {SecondsAgo(n.LastHeard)} s ago")
+            .ToList();
+        HasOspfNeighbors = neighbors.Count > 0;
+        Replace(OspfNeighborLines, neighbors);
+
+        var map = _deviceService.GetOspfDatabase(router).Select(l => l.Describe()).ToList();
+        HasOspfDatabase = map.Count > 0;
+        Replace(OspfDatabaseLines, map);
+    }
+
+    // Purpose:       Step 25.7 - puts new items into a list on the screen, only when they differ from what is there.
+    // Precondition:  receives list - the list on the screen; items - the new items. "<T>" = works for any kind of item.
+    // Postcondition: returns nothing - the list holds exactly the items.
+    private static void Replace<T>(ObservableCollection<T> list, List<T> items)
+    {
+        if (items.SequenceEqual(list))
+            return;
+
+        list.Clear();
+        foreach (var item in items)
+            list.Add(item);
+    }
+
+    // Purpose:       Step 25.7 - a click on a network's OSPF box - turns OSPF on or off for it.
+    // Precondition:  receives row - the row whose box was clicked, with the state BEFORE the click.
+    // Postcondition: returns nothing. OSPF changed, or OspfError says why not; the boxes show the real state.
+    [RelayCommand]
+    private void ToggleOspfNetwork(ProtocolNetworkRow? row)
+    {
+        if (row is null || _device is not Router router)
+            return;
+
+        var result = _deviceService.SetRouterOspfNetwork(router, row.Prefix, !row.IsEnabled);
+        OspfError = result.IsSuccess ? null : result.ErrorMessage;
+
+        OspfNetworkRows.Clear();   // drawn again from the router's real state (also after a refusal)
+        RefreshOspf();
+        RefreshRoutingTable();
+    }
+
+    // Purpose:       Step 25.7 - the Router ID's Apply button: the typed Router ID, or automatic when the box is empty.
+    // Precondition:  receives nothing (uses OspfRouterIdInput).
+    // Postcondition: returns nothing - the router uses it (the box empties), or OspfError says why not.
+    [RelayCommand]
+    private void ApplyOspfRouterId()
+    {
+        if (_device is not Router router)
+            return;
+
+        IPv4Address? routerId = null;   // empty = automatic
+        if (!string.IsNullOrWhiteSpace(OspfRouterIdInput))
+        {
+            if (!IPv4Address.TryParse(OspfRouterIdInput.Trim(), out var typed))
+            {
+                OspfError = "Type the Router ID like an address, e.g. 1.1.1.1 (or leave it empty for automatic).";
+                return;
+            }
+            routerId = typed;
+        }
+
+        var result = _deviceService.SetRouterOspfRouterId(router, routerId);
+        OspfError = result.IsSuccess ? null : result.ErrorMessage;
+        if (result.IsSuccess)
+            OspfRouterIdInput = string.Empty;
+        RefreshOspf();
+    }
+
+    // Purpose:       Step 25.7 - the cost's Apply button: the typed cost for the picked port, or its default when the
+    //                box is empty.
+    // Precondition:  receives nothing (uses OspfSelectedPortName and OspfCostInput).
+    // Postcondition: returns nothing - the port has the cost (the box empties), or OspfError says why not.
+    [RelayCommand]
+    private void ApplyOspfCost()
+    {
+        if (_device is not Router router)
+            return;
+
+        var port = router.Interfaces.FirstOrDefault(p => p.Name == OspfSelectedPortName);
+        if (port is null)
+        {
+            OspfError = "Pick a port first.";
+            return;
+        }
+
+        int? cost = null;   // empty = the default
+        if (!string.IsNullOrWhiteSpace(OspfCostInput))
+        {
+            if (!int.TryParse(OspfCostInput.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var typed))
+            {
+                OspfError = $"Type the cost as a whole number from {OspfProcess.MinCost} to {OspfProcess.MaxCost} (or leave it empty for the default).";
+                return;
+            }
+            cost = typed;
+        }
+
+        var result = _deviceService.SetRouterOspfCost(router, port, cost);
+        OspfError = result.IsSuccess ? null : result.ErrorMessage;
+        if (result.IsSuccess)
+            OspfCostInput = string.Empty;
+        RefreshOspf();
+    }
+
+    // Purpose:       Step 25.4 - the "Send update now" button.
+    // Precondition:  receives nothing. A router should be shown.
+    // Postcondition: returns nothing - the update goes out at the next tick, or RipError says why not.
+    // [RelayCommand] = CommunityToolkit makes "SendRipUpdateNowCommand", which the button calls
+    [RelayCommand]
+    private void SendRipUpdateNow()
+    {
+        if (_device is not Router router)
+            return;
+
+        var result = _deviceService.SendRipUpdateNow(router);
+        RipError = result.IsSuccess ? null : result.ErrorMessage;
     }
 
     // Purpose:       A click on a network's RIP box - turns RIP on or off for it.
@@ -1730,7 +1970,7 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
     //                show the real state.
     // [RelayCommand] = CommunityToolkit makes "ToggleRipNetworkCommand", which the box calls
     [RelayCommand]
-    private void ToggleRipNetwork(RipNetworkRow? row)
+    private void ToggleRipNetwork(ProtocolNetworkRow? row)
     {
         if (row is null || _device is not Router router)
             return;
@@ -1739,7 +1979,7 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         RipError = result.IsSuccess ? null : result.ErrorMessage;
 
         // Empty the list first, so the boxes are always drawn again from the router's real state (also after a refusal)
-        RipNetworkRows.Clear();
+        ProtocolNetworkRows.Clear();
         RefreshRip();
         RefreshRoutingTable();   // turning RIP off removes learned lines at once
     }
@@ -1831,6 +2071,20 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
             return;
 
         var result = _deviceService.SetRouterRipLoopProtection(router, value);
+        RipError = result.IsSuccess ? null : result.ErrorMessage;
+    }
+
+    // Purpose:       Step 25.4 - called by CommunityToolkit whenever RipFastTimers changes - the user ticked or cleared
+    //                the demo mode box.
+    // Precondition:  receives value - the new state.
+    // Postcondition: returns nothing. The router uses the new state (the project is marked "unsaved"), or RipError says
+    //                why not. Nothing happens while the panel itself fills the box in.
+    partial void OnRipFastTimersChanged(bool value)
+    {
+        if (_isLoadingRouting || _device is not Router router)
+            return;
+
+        var result = _deviceService.SetRouterRipFastTimers(router, value);
         RipError = result.IsSuccess ? null : result.ErrorMessage;
     }
 

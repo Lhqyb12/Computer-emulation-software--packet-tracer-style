@@ -71,6 +71,21 @@ public sealed class IpHandler
     // client of a PC), found by the port number
     private readonly Dictionary<ushort, IUdpService> _udpServices = [];
 
+    // Step 25.5: the programs that take the packets of a PROTOCOL number (e.g. OSPF = 89), found by the number
+    private readonly Dictionary<IpProtocol, IIpProtocolService> _protocolServices = [];
+
+    // Purpose:       Step 25.5 - lets a program take every packet of one IP protocol (one that rides straight on IP).
+    // Precondition:  receives protocol - its number; service - the program (not null).
+    // Postcondition: returns nothing - such packets for this device reach it. Throws InvalidOperationException when
+    //                another program already takes them, or for ICMP / TCP / UDP (the IP code handles those itself).
+    public void ListenOnProtocol(IpProtocol protocol, IIpProtocolService service)
+    {
+        ArgumentNullException.ThrowIfNull(service);   // null is not allowed
+
+        if (protocol is IpProtocol.Icmp or IpProtocol.Tcp or IpProtocol.Udp || !_protocolServices.TryAdd(protocol, service))
+            throw new InvalidOperationException($"Something already takes the packets of IP protocol {protocol}.");
+    }
+
     // Purpose:       Step 23 - lets a program listen on a UDP port of this device.
     // Precondition:  receives port - the port number; service - the program (not null).
     // Postcondition: returns nothing - datagrams for that port reach it. Throws InvalidOperationException when another
@@ -276,7 +291,9 @@ public sealed class IpHandler
         // Step 25.2: so is a UDP datagram to a multicast GROUP (a RIP update to 224.0.0.9): the frame was let in because
         // this device is in the group, and a group message never leaves its own network either
         var ports = inPort.Device.Interfaces;
-        var isForGroup = packet.Destination.IsMulticast && packet.Payload is UdpDatagram;
+        // (step 25.5: or a packet of a protocol a program here takes - an OSPF message to 224.0.0.5)
+        var isForGroup = packet.Destination.IsMulticast &&
+                         (packet.Payload is UdpDatagram || _protocolServices.ContainsKey(packet.Payload.Protocol));
         if (!IsOwnAddress(ports, packet.Destination) && !packet.Destination.IsLimitedBroadcast && !isForGroup)
             return false;
 
@@ -293,6 +310,14 @@ public sealed class IpHandler
                 context.Drop(inPort, frame, $"no program listens on UDP port {datagram.DestinationPort} here");
             }
 
+            return true;
+        }
+
+        // Step 25.5: a packet of a protocol a program here takes (OSPF) - for that program
+        if (_protocolServices.TryGetValue(packet.Payload.Protocol, out var protocolService))
+        {
+            context.Accept(inPort, frame);
+            protocolService.Receive(inPort, packet, context);
             return true;
         }
 

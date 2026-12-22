@@ -24,6 +24,8 @@ namespace NetSim.Core.Routing;   // the namespace = the "address" of the classes
 //       come through me for this").
 //   It can be turned off to SHOW counting to infinity (then a network that is gone is simply not told any more, and
 //   the bad news only spreads by the timers).
+// Step 25.4: the NEIGHBORS it hears from; "send an update now"; and a DEMO mode - every time 6 times shorter (an
+// update every 5 seconds, unreachable after 30, removed after 40), so a lesson does not have to wait minutes.
 // 🧩 It IS a RoutingProtocol (the router knows it only as one) and it IS an IUdpService (the IP code hands it the
 // datagrams of port 520).
 // "sealed" = no other class can be built on this one
@@ -37,6 +39,11 @@ public sealed class RipProcess : RoutingProtocol, IUdpService
 
     // Step 25.3: a line not heard of for this long is removed (so it stays unreachable 240 - 180 = 60 seconds)
     public static readonly TimeSpan FlushTimeout = TimeSpan.FromSeconds(240);
+
+    // Step 25.4: the times of the demo mode - the same story, 6 times faster
+    public static readonly TimeSpan FastUpdateInterval = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan FastRouteTimeout = TimeSpan.FromSeconds(30);
+    public static readonly TimeSpan FastFlushTimeout = TimeSpan.FromSeconds(40);
 
     // The most routes one router learns - so messages can't fill the memory without end
     public const int MaxRoutes = 500;
@@ -53,6 +60,9 @@ public sealed class RipProcess : RoutingProtocol, IUdpService
     // Step 25.3: what the router told the last time (network -> distance) - to see when something changed, and which
     // networks it stopped reaching
     private Dictionary<NetworkPrefix, int> _lastTold = [];
+
+    // Step 25.4: the neighbors it heard from, by their address
+    private readonly Dictionary<IPv4Address, RipNeighbor> _neighbors = [];
 
     // When the next regular update goes out. null = at the next tick
     private TimeSpan? _nextUpdate;
@@ -73,6 +83,7 @@ public sealed class RipProcess : RoutingProtocol, IUdpService
     public override string Name => "RIP";
     public override IPv4Address GroupAddress => RipGroup;
     public override IReadOnlyCollection<LearnedRoute> Routes => _routes.Values;
+    public override bool ShowsAge => true;   // step 25.7: every line has the time it was last heard of
 
     // Step 25.3: the loop protection (triggered updates, telling a lost network with 16, split horizon with poison
     // reverse) - true = on (the normal state). "private set" = everyone can read it, only SetLoopProtection changes it
@@ -82,6 +93,36 @@ public sealed class RipProcess : RoutingProtocol, IUdpService
     // Precondition:  receives enabled.
     // Postcondition: returns nothing - the next updates follow the new state.
     public void SetLoopProtection(bool enabled) => LoopProtection = enabled;
+
+    // Step 25.4: the demo mode - true = every time 6 times shorter. "private set" = only SetFastTimers changes it
+    public bool FastTimers { get; private set; }
+
+    // Purpose:       Step 25.4 - turns the demo mode on or off.
+    // Precondition:  receives enabled.
+    // Postcondition: returns nothing - the times that are used from now follow it; an update goes out at the next tick
+    //                (so the new rhythm starts at once).
+    public void SetFastTimers(bool enabled)
+    {
+        if (FastTimers == enabled)
+            return;   // nothing changed
+
+        FastTimers = enabled;
+        _nextUpdate = null;
+    }
+
+    // Step 25.4: the times in use now - normal or demo. "? :" = if the demo mode is on the first, otherwise the second
+    public TimeSpan CurrentUpdateInterval => FastTimers ? FastUpdateInterval : UpdateInterval;
+    public TimeSpan CurrentRouteTimeout => FastTimers ? FastRouteTimeout : RouteTimeout;
+    public TimeSpan CurrentFlushTimeout => FastTimers ? FastFlushTimeout : FlushTimeout;
+
+    // Step 25.4: the neighbors it heard from (read only)
+    public IReadOnlyCollection<RipNeighbor> Neighbors => _neighbors.Values;
+
+    // Purpose:       Step 25.4 - "send an update now": the router tells its table at the next tick.
+    // Precondition:  receives nothing.
+    // Postcondition: returns nothing. When RIP is on, an update goes out at the next tick, and the next regular one
+    //                comes a full interval after it.
+    public void SendNow() => _nextUpdate = null;
 
     // Purpose:       One tick of the clock (see RoutingProtocol).
     // Precondition:  receives now; sender.
@@ -97,6 +138,7 @@ public sealed class RipProcess : RoutingProtocol, IUdpService
 
         var ports = WorkingPorts();
         AgeRoutes(now, ports);
+        ForgetSilentNeighbors(now);   // step 25.4
 
         // What the router would tell now, and has it changed since the last time?
         var told = WhatToTell(ports);
@@ -109,7 +151,7 @@ public sealed class RipProcess : RoutingProtocol, IUdpService
             return;
 
         if (regular)
-            _nextUpdate = now + UpdateInterval;
+            _nextUpdate = now + CurrentUpdateInterval;
 
         // Networks told last time and not reached any more: with loop protection, told once more with 16
         foreach (var (prefix, metric) in _lastTold)
@@ -138,14 +180,28 @@ public sealed class RipProcess : RoutingProtocol, IUdpService
             if (route.IsUnreachable)
             {
                 // Long enough unreachable -> removed
-                if (now - route.UnreachableSince >= FlushTimeout - RouteTimeout || now - route.LastHeard >= FlushTimeout)
+                if (now - route.UnreachableSince >= CurrentFlushTimeout - CurrentRouteTimeout || now - route.LastHeard >= CurrentFlushTimeout)
                     _routes.Remove(route.Prefix);
             }
-            else if (now - route.LastHeard >= RouteTimeout || !IsReachable(route, ports))
+            else if (now - route.LastHeard >= CurrentRouteTimeout || !IsReachable(route, ports))
             {
                 // Not heard of for too long, or its port stopped working -> unreachable from now
                 _routes[route.Prefix] = MarkUnreachable(route, now);
             }
+        }
+    }
+
+    // Purpose:       Step 25.4 - forgets the neighbors that stopped speaking.
+    // Precondition:  receives now.
+    // Postcondition: returns nothing - a neighbor not heard of for the flush time (240 seconds, 40 in the demo mode), or
+    //                behind a port where RIP does not work any more, is gone from the list.
+    private void ForgetSilentNeighbors(TimeSpan now)
+    {
+        // "ToList" = a copy, because the dictionary changes inside the loop
+        foreach (var neighbor in _neighbors.Values.ToList())
+        {
+            if (now - neighbor.LastHeard >= CurrentFlushTimeout || !IsActiveOn(neighbor.Port))
+                _neighbors.Remove(neighbor.Address);
         }
     }
 
@@ -229,6 +285,9 @@ public sealed class RipProcess : RoutingProtocol, IUdpService
         if (!NetworkPrefix.OfPort(inPort)!.Value.Contains(packet.Source) || IpHandler.IsOwnAddress(ports, packet.Source))
             return;
 
+        // Step 25.4: it is a neighbor - remember it, and when it spoke
+        _neighbors[packet.Source] = new RipNeighbor(packet.Source, inPort, context.Now);
+
         foreach (var row in message.Rows)
             Learn(row, packet.Source, ports, context.Now);
     }
@@ -277,10 +336,11 @@ public sealed class RipProcess : RoutingProtocol, IUdpService
 
     // Purpose:       Forgets what was learned (see RoutingProtocol).
     // Precondition:  receives nothing.
-    // Postcondition: returns nothing - no lines, nothing told yet; the next update goes out at the next tick.
+    // Postcondition: returns nothing - no lines, no neighbors, nothing told yet; the next update goes out at the next tick.
     public override void Reset()
     {
         _routes.Clear();
+        _neighbors.Clear();   // step 25.4
         _lastTold = [];
         _nextUpdate = null;
     }
@@ -300,5 +360,9 @@ public sealed class RipProcess : RoutingProtocol, IUdpService
         // "ToList" = a copy, because the dictionary changes inside the loop
         foreach (var route in _routes.Values.Where(r => prefix.Contains(r.NextHop)).ToList())
             _routes.Remove(route.Prefix);
+
+        // Step 25.4: and the neighbors in it
+        foreach (var neighbor in _neighbors.Values.Where(n => prefix.Contains(n.Address)).ToList())
+            _neighbors.Remove(neighbor.Address);
     }
 }
