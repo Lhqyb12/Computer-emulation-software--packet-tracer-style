@@ -122,13 +122,47 @@
 
           <!-- Step 17: the simulation clock. Pressed (IsChecked) = running; a click pauses it or lets it go on.
                The icon shows what a click will DO: Pause while running, Play while paused -->
+          <!-- Step 26: hidden in the simulation mode - there the clock moves only by Step -->
           <ToggleButton Classes="ToolbarButton" IsChecked="{Binding IsSimulationRunning, Mode=OneWay}"
-                        Command="{Binding ToggleSimulationCommand}" ToolTip.Tip="Pause / run the simulation">
+                        Command="{Binding ToggleSimulationCommand}" ToolTip.Tip="Pause / run the simulation"
+                        IsVisible="{Binding !IsSimulationMode}">
             <Panel>
               <PathIcon Data="{StaticResource Icon.Pause}" Classes="SM" IsVisible="{Binding IsSimulationRunning}" />
               <PathIcon Data="{StaticResource Icon.Play}" Classes="SM" IsVisible="{Binding !IsSimulationRunning}" />
             </Panel>
           </ToggleButton>
+
+          <!-- Step 26: the simulation mode. Pressed = on: the clock stands still, every frame is an envelope on the
+               canvas and a line in the event table on the right. Width="NaN" = as wide as its text (the toolbar style
+               gives a square width for icons) -->
+          <ToggleButton Classes="ToolbarButton" Width="NaN" Padding="8,0" IsChecked="{Binding IsSimulationMode, Mode=OneWay}"
+                        Command="{Binding ToggleSimulationModeCommand}"
+                        ToolTip.Tip="Simulation mode: the clock stops, and every frame is shown as an envelope moving step by step">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <PathIcon Data="{StaticResource Icon.Packet}" Classes="SM" />
+              <TextBlock Text="Simulation" VerticalAlignment="Center" />
+            </StackPanel>
+          </ToggleButton>
+
+          <!-- Step 26: the simulation mode's buttons - seen only while it is on -->
+          <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding IsSimulationMode}">
+            <!-- One tick of the clock. Disabled while Auto presses it by itself -->
+            <Button Classes="ToolbarButton" Width="NaN" Padding="8,0" Command="{Binding StepCommand}"
+                    IsEnabled="{Binding !IsAutoStepping}" ToolTip.Tip="One step: every frame on a cable arrives, and the answers are sent">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <PathIcon Data="{StaticResource Icon.Play}" Classes="SM" />
+                <TextBlock Text="Step" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+            <!-- Auto = presses Step by itself every 1.2 seconds; pressed again = stops -->
+            <ToggleButton Classes="ToolbarButton" Width="NaN" Padding="8,0" IsChecked="{Binding IsAutoStepping, Mode=OneWay}"
+                          Command="{Binding ToggleAutoStepCommand}" ToolTip.Tip="Step by itself every 1.2 seconds">
+              <TextBlock Text="Auto" VerticalAlignment="Center" />
+            </ToggleButton>
+            <!-- How many steps since the mode was turned on (or the table was cleared) -->
+            <TextBlock Classes="Caption" VerticalAlignment="Center" Margin="4,0,0,0"
+                       Text="{Binding StepCount, StringFormat='Step {0}'}" />
+          </StackPanel>
         </StackPanel>
 
         <!-- Step 17: what the simulation did last, e.g. "PC2 received: Test message from PC1".
@@ -141,6 +175,74 @@
 
       <!-- The Device Library, stuck to the left edge. DataContext = it reads from the DeviceLibrary view model -->
       <views:DeviceLibraryView DockPanel.Dock="Left" DataContext="{Binding DeviceLibrary}" />
+
+      <!-- Step 26: the event table of the simulation mode, stuck to the right edge - seen only while the mode is on.
+           Every frame that was sent, received or dropped is one line; the boxes on top choose which kinds are shown -->
+      <Border DockPanel.Dock="Right" Width="420" IsVisible="{Binding IsSimulationMode}"
+              Background="{DynamicResource Brush.Bg.Panel}" BorderBrush="{DynamicResource Brush.Border.Default}"
+              BorderThickness="1,0,0,0">
+        <DockPanel Margin="10">
+
+          <!-- The title, and the Clear button on its right -->
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+            <Button DockPanel.Dock="Right" Classes="Tertiary" Content="Clear" Command="{Binding ClearEventLogCommand}"
+                    ToolTip.Tip="Empty the event table" />
+            <TextBlock Classes="Subtitle" Text="Event list" VerticalAlignment="Center" />
+          </DockPanel>
+
+          <!-- The filter boxes - one per kind, with its envelope's color. WrapPanel = they go on to the next line when
+               there is no more room -->
+          <ItemsControl DockPanel.Dock="Top" ItemsSource="{Binding EventFilters}" Margin="0,0,0,6">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <WrapPanel />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:PacketKindFilter">
+                <CheckBox IsChecked="{Binding IsShown}" Margin="0,0,8,0" MinWidth="0">
+                  <StackPanel Orientation="Horizontal" Spacing="4">
+                    <Border Width="12" Height="9" CornerRadius="2" Background="{Binding Brush}" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding Label}" Classes="Caption" VerticalAlignment="Center" />
+                  </StackPanel>
+                </CheckBox>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+
+          <!-- The column headings - the same widths as the lines below -->
+          <Grid DockPanel.Dock="Top" ColumnDefinitions="44,74,66,50,*" Margin="8,0,8,4">
+            <TextBlock Grid.Column="0" Classes="Caption" Text="Time" />
+            <TextBlock Grid.Column="1" Classes="Caption" Text="Device" />
+            <TextBlock Grid.Column="2" Classes="Caption" Text="Event" />
+            <TextBlock Grid.Column="3" Classes="Caption" Text="Type" />
+            <TextBlock Grid.Column="4" Classes="Caption" Text="Details" />
+          </Grid>
+
+          <!-- The lines. A click selects that line's device on the canvas (SelectedEventRow).
+               AutoScrollToSelectedItem is off, so the list does not jump while it fills -->
+          <ListBox ItemsSource="{Binding EventRows}" SelectedItem="{Binding SelectedEventRow}"
+                   AutoScrollToSelectedItem="False" Background="Transparent">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:SimulationEventRow">
+                <Grid ColumnDefinitions="44,74,66,50,*" ToolTip.Tip="{Binding Details}">
+                  <TextBlock Grid.Column="0" Classes="Caption" Text="{Binding TimeText}" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="1" Text="{Binding DeviceName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                  <!-- Red when the frame was dropped -->
+                  <TextBlock Grid.Column="2" Text="{Binding TypeText}" Classes.error="{Binding IsDropped}" VerticalAlignment="Center" />
+                  <!-- The kind, on its envelope's color -->
+                  <Border Grid.Column="3" CornerRadius="3" Background="{Binding KindBrush}" Padding="4,1"
+                          HorizontalAlignment="Left" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding KindText}" FontSize="11" Foreground="Black" />
+                  </Border>
+                  <TextBlock Grid.Column="4" Text="{Binding Details}" Classes="Caption" TextTrimming="CharacterEllipsis"
+                             VerticalAlignment="Center" />
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </DockPanel>
+      </Border>
 
       <!-- Step 22.3: the Device Properties panel is no longer stuck to the right edge here (step 9) - it opens in floating
            windows above the canvas (see "the floating device windows" below), so the canvas always gets all the width -->

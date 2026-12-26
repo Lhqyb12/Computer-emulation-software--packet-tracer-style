@@ -41,6 +41,7 @@ public sealed class SimulationService : ISimulationService, IDisposable
         _engine = engine;                       // keep the engine
 
         // "+=" = when the event is raised, run the named method. Named, so Dispose can remove them with "-="
+        _engine.FrameSent += OnFrameSent;                                  // step 26: a frame went out onto a cable
         _engine.FrameAccepted += OnFrameAccepted;                          // a device took a frame
         _engine.FrameDropped += OnFrameDropped;                            // a frame was dropped
         _engine.Ticked += OnTicked;                                        // step 20: every tick - the pings check their timeouts
@@ -61,6 +62,10 @@ public sealed class SimulationService : ISimulationService, IDisposable
     // Postcondition: returns nothing - the clock ticks; RunningChanged was raised.
     public void Start()
     {
+        // Step 26: in the simulation mode the clock moves only by Step - Play does nothing
+        if (IsSimulationMode)
+            return;
+
         _engine.Start();
         RunningChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -72,6 +77,48 @@ public sealed class SimulationService : ISimulationService, IDisposable
     {
         _engine.Pause();
         RunningChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    // ----- The simulation mode (step 26) -----
+
+    // true = the simulation mode is on (see ISimulationService). "private set" = only SetSimulationMode changes it
+    public bool IsSimulationMode { get; private set; }
+
+    // Step 26: true after Dispose (sign-out) - from then on the simulation mode never starts the clock again
+    private bool _disposed;
+
+    // Raised in the simulation mode for every frame that was sent, received or dropped (on the UI thread)
+    public event EventHandler<SimulationEventRecord>? EventRecorded;
+
+    // Purpose:       Step 26 - turns the simulation mode on or off (see ISimulationService).
+    // Precondition:  receives enabled.
+    // Postcondition: returns nothing - on: the clock is paused; off: it ticks by itself again. RunningChanged was raised
+    //                when the mode changed.
+    public void SetSimulationMode(bool enabled)
+    {
+        if (IsSimulationMode == enabled || _disposed)
+            return;   // nothing changed (or signed out - the clock stays stopped)
+
+        IsSimulationMode = enabled;
+
+        if (enabled)
+            _engine.Pause();   // from now the clock moves only by Step
+        else
+            _engine.Start();   // the real-time mode: the clock ticks by itself
+
+        RunningChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    // Purpose:       Step 26 - one step: the clock moves exactly one tick (see ISimulationService).
+    // Precondition:  receives nothing. On the UI thread.
+    // Postcondition: returns nothing - in the simulation mode one tick passed (its frames are handled on the UI thread
+    //                right after this call, and EventRecorded reports them); in the real-time mode nothing happened.
+    public void Step()
+    {
+        if (!IsSimulationMode)
+            return;   // the clock ticks by itself - a step makes no sense
+
+        _engine.Tick();
     }
 
     // Purpose:       Sends a broadcast test message from a device (see ISimulationService).
@@ -506,6 +553,8 @@ public sealed class SimulationService : ISimulationService, IDisposable
     // Postcondition: returns nothing - no more events from the engine or the state reach this service.
     public void Dispose()
     {
+        _disposed = true;                   // step 26
+        _engine.FrameSent -= OnFrameSent;   // step 26
         _engine.FrameAccepted -= OnFrameAccepted;
         _engine.FrameDropped -= OnFrameDropped;
         _engine.Ticked -= OnTicked;   // step 20
@@ -516,14 +565,41 @@ public sealed class SimulationService : ISimulationService, IDisposable
     // Purpose:       A device took a frame - report it in one line.
     // Precondition:  receives sender (the engine, not used); e - where and what. On the UI thread.
     // Postcondition: returns nothing - ActivityReported was raised, e.g. "PC2 received: Test message from PC1".
-    private void OnFrameAccepted(object? sender, SimulationEventArgs e) =>
+    private void OnFrameAccepted(object? sender, SimulationEventArgs e)
+    {
         ActivityReported?.Invoke(this, $"{e.Device.Name} received: {e.Frame.Payload.Describe()}");
+        Record(SimulationEventType.Received, e);   // step 26
+    }
 
     // Purpose:       A frame was dropped - report it, with the reason.
     // Precondition:  receives sender (not used); e - where, what, and why. On the UI thread.
     // Postcondition: returns nothing - ActivityReported was raised, e.g. "PC3 dropped a frame: not addressed to this device".
-    private void OnFrameDropped(object? sender, SimulationEventArgs e) =>
+    private void OnFrameDropped(object? sender, SimulationEventArgs e)
+    {
         ActivityReported?.Invoke(this, $"{e.Device.Name} dropped a frame: {e.Reason}");
+        Record(SimulationEventType.Dropped, e);   // step 26
+    }
+
+    // Purpose:       Step 26 - a frame went out onto a cable.
+    // Precondition:  receives sender (not used); e - where and what. On the UI thread.
+    // Postcondition: returns nothing - in the simulation mode EventRecorded was raised (with the cable it is on).
+    private void OnFrameSent(object? sender, SimulationEventArgs e) => Record(SimulationEventType.Sent, e);
+
+    // Purpose:       Step 26 - turns one event of the engine into a line of the event table - in the simulation mode only.
+    // Precondition:  receives type - what happened; e - the engine's details. On the UI thread.
+    // Postcondition: returns nothing - EventRecorded was raised in the simulation mode (nothing in the real-time mode,
+    //                where thousands of frames pass every minute and nobody reads them).
+    private void Record(SimulationEventType type, SimulationEventArgs e)
+    {
+        if (!IsSimulationMode || EventRecorded is null)
+            return;
+
+        // Sent: the cable the frame is on now - the screen moves an envelope along it
+        var cable = type == SimulationEventType.Sent ? e.Port.Connection?.Id : null;
+
+        EventRecorded.Invoke(this, new SimulationEventRecord(
+            _engine.SimulationTime, type, e.Device, e.Port, cable, PacketKinds.Of(e.Frame), e.Frame.Payload.Describe(), e.Reason));
+    }
 
     // Purpose:       Another project was opened (or the open one closed) - the frames on the cables, and the pings, belong
     //                to the old network.

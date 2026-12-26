@@ -101,6 +101,7 @@ public partial class NetworkWorkspaceViewModel : ViewModelBase, INavigationAware
         _autosaveStatus.StatusChanged += OnAutosaveStatusChanged;                 // step 15: the autosave tried to save
         _simulation.ActivityReported += OnSimulationActivity;                     // step 17: a frame arrived or was dropped
         _simulation.RunningChanged += OnSimulationRunningChanged;                 // step 17: Play / Pause was pressed
+        AttachSimulationMode();                                                   // step 26: the simulation mode (the other file)
     }
 
     // Is a project open? false = the screen shows "No project is currently open" instead of the workspace.
@@ -209,6 +210,7 @@ public partial class NetworkWorkspaceViewModel : ViewModelBase, INavigationAware
         _autosaveStatus.StatusChanged -= OnAutosaveStatusChanged;               // step 15: stop listening to the autosave
         _simulation.ActivityReported -= OnSimulationActivity;                   // step 17: and to the simulation
         _simulation.RunningChanged -= OnSimulationRunningChanged;
+        DetachSimulationMode();                                                // step 26: and the simulation mode
         Canvas.Detach();                                                       // the canvas stops listening to its states
 
         // Step 22.3: close every device window, and each panel stops listening too.
@@ -243,8 +245,8 @@ public partial class NetworkWorkspaceViewModel : ViewModelBase, INavigationAware
 
     // Purpose:       Step 17 - Play / Pause was pressed: refresh the button.
     // Precondition:  receives sender, e - the event's values (not used).
-    // Postcondition: returns nothing - the screen read IsSimulationRunning again.
-    private void OnSimulationRunningChanged(object? sender, EventArgs e) => OnPropertyChanged(nameof(IsSimulationRunning));
+    // Postcondition: returns nothing - the screen read IsSimulationRunning (and, step 26, IsSimulationMode) again.
+    private void OnSimulationRunningChanged(object? sender, EventArgs e) => RefreshSimulationButtons();
 
     // Purpose:       Step 9 - runs when the canvas asks for a device's properties (the user double-clicked it).
     //                Step 22.3: opens a floating window for it, or brings its window to the front.

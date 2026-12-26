@@ -9,6 +9,7 @@ using Avalonia.Media;                // brings in DrawingContext (what we draw o
 using NetSim.Application.Canvas;     // brings in CanvasItem, CanvasPoint, CanvasPointerButton, CanvasTool, CanvasInteractionMode
 using NetSim.Core.Devices;           // brings in DeviceType - the kind of a device (for its icon)
 using NetSim.Core.Networking;        // brings in ConnectionType - each cable kind is drawn in its own style (step 7)
+using NetSim.Core.Simulation;        // brings in PacketKind - the color of an envelope (step 26)
 using NetSim.UI.Devices;             // brings in DeviceIcons - which icon draws each device kind
 using NetSim.UI.ViewModels;          // brings in NetworkCanvasViewModel - everything this control draws comes from it
 
@@ -545,6 +546,7 @@ public sealed class NetworkCanvasControl : Control
                 DrawItem(context, viewModel, item);
             }
             DrawLinkLights(context, viewModel);           // step 8: the status lights - AFTER the devices, so no device ever hides them
+            DrawEnvelopes(context, viewModel);            // step 26: the moving envelopes and the "dropped" marks, on top of the devices
             DrawSelectionRectangle(context, viewModel);   // the rectangle being drawn
             DrawPlacementGhost(context, viewModel);       // the device being placed, on top of everything
         }
@@ -653,6 +655,63 @@ public sealed class NetworkCanvasControl : Control
         }
     }
 
+
+    // Step 26: the size of an envelope, in world units, and the red "dropped" mark's radius
+    private const double EnvelopeWidth = 22;
+    private const double EnvelopeHeight = 14;
+    private const double DropMarkRadius = 8;
+
+    // Step 26: the envelope's color for each kind of message (like the colored envelopes of Packet Tracer)
+    private static readonly Dictionary<PacketKind, IBrush> EnvelopeBrushes = new()
+    {
+        [PacketKind.Arp] = new SolidColorBrush(Color.Parse("#F2C94C")),    // yellow
+        [PacketKind.Icmp] = new SolidColorBrush(Color.Parse("#B07CF0")),   // purple
+        [PacketKind.Dhcp] = new SolidColorBrush(Color.Parse("#56CCF2")),   // light blue
+        [PacketKind.Dns] = new SolidColorBrush(Color.Parse("#6FCF97")),    // green
+        [PacketKind.Rip] = new SolidColorBrush(Color.Parse("#F2994A")),    // orange
+        [PacketKind.Tcp] = new SolidColorBrush(Color.Parse("#2F80ED")),    // blue
+        [PacketKind.Http] = new SolidColorBrush(Color.Parse("#1ABC9C")),   // teal
+        [PacketKind.Ospf] = new SolidColorBrush(Color.Parse("#EB6FB0")),   // pink
+        [PacketKind.Other] = new SolidColorBrush(Color.Parse("#BDBDBD")),  // grey
+    };
+
+    // Purpose:       Step 26 - the color of a kind of message (the same one the event table shows).
+    // Precondition:  receives kind.
+    // Postcondition: returns its brush (grey for an unknown kind).
+    public static IBrush EnvelopeBrush(PacketKind kind) =>
+        EnvelopeBrushes.TryGetValue(kind, out var brush) ? brush : EnvelopeBrushes[PacketKind.Other];
+
+    // Purpose:       Step 26 - draws the envelopes of the simulation mode, and a red mark on every device that dropped a
+    //                frame in this step.
+    // Precondition:  receives context - where to draw (inside the world transform); viewModel - for the envelopes.
+    // Postcondition: returns nothing - each envelope is a small colored letter with a "V" flap at its place now.
+    private void DrawEnvelopes(DrawingContext context, NetworkCanvasViewModel viewModel)
+    {
+        var outline = new Pen(CanvasBackground ?? FallbackBackground, 1.5);   // a dark line around, so it reads on any cable
+
+        foreach (var envelope in viewModel.Envelopes)
+        {
+            // The box, with its middle at the envelope's place
+            var rect = new Rect(envelope.Position.X - EnvelopeWidth / 2, envelope.Position.Y - EnvelopeHeight / 2, EnvelopeWidth, EnvelopeHeight);
+            context.DrawRectangle(EnvelopeBrush(envelope.Kind), outline, rect, 2, 2);   // 2, 2 = slightly round corners
+
+            // The flap: two lines from the top corners to the middle of the box
+            context.DrawLine(outline, rect.TopLeft, new Point(rect.Center.X, rect.Center.Y + 1));
+            context.DrawLine(outline, rect.TopRight, new Point(rect.Center.X, rect.Center.Y + 1));
+        }
+
+        // The "dropped" marks: a red circle with a white X
+        var cross = new Pen(Brushes.White, 2) { LineCap = PenLineCap.Round };
+        foreach (var point in viewModel.DropMarks)
+        {
+            var middle = ToPoint(point);
+            context.DrawEllipse(LinkDownBrush ?? FallbackLinkDown, outline, middle, DropMarkRadius, DropMarkRadius);
+
+            var d = DropMarkRadius / 2;   // half the size of the X
+            context.DrawLine(cross, new Point(middle.X - d, middle.Y - d), new Point(middle.X + d, middle.Y + d));
+            context.DrawLine(cross, new Point(middle.X - d, middle.Y + d), new Point(middle.X + d, middle.Y - d));
+        }
+    }
 
     // Purpose:       Draws the "rubber band": a dashed line from the first picked device to the mouse (step 6).
     // Precondition:  receives context - where to draw (inside the world transform); viewModel - for the Connect tool.

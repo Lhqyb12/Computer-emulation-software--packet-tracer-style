@@ -355,11 +355,11 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
     // ----- RIP (step 25.2) - shown for a router -----
 
     // One row per network of the router: its text, and whether RIP is on for it. Filled again by RefreshRip
-    public ObservableCollection<ProtocolNetworkRow> ProtocolNetworkRows { get; } = [];
+    public ObservableCollection<ProtocolNetworkRow> RipNetworkRows { get; } = [];
 
-    // Does the router have any network RIP can work on? (false = a line says "give a port an IP address first")
+    // Does the router have any network RIP or OSPF can work on? (false = a line says "give a port an IP address first")
     [ObservableProperty]
-    private bool _hasRipNetworks;
+    private bool _hasProtocolNetworks;
 
     // Why turning RIP on / off was refused, or null
     [ObservableProperty]
@@ -1694,8 +1694,8 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         {
             IsRouter = false;
             RouteRows.Clear();
-            ProtocolNetworkRows.Clear();    // step 25.2
-            HasRipNetworks = false;
+            RipNetworkRows.Clear();    // step 25.2
+            HasProtocolNetworks = false;
             RipNeighborLines.Clear();  // step 25.4
             HasRipNeighbors = false;
             OspfNetworkRows.Clear();   // step 25.7
@@ -1773,7 +1773,7 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
 
     // Purpose:       Reads the shown router's networks again, and whether RIP is on for each one.
     // Precondition:  receives nothing (uses the shown device). On the UI thread.
-    // Postcondition: returns nothing - ProtocolNetworkRows holds one row per network (nothing is rebuilt when the rows are the
+    // Postcondition: returns nothing - RipNetworkRows holds one row per network (nothing is rebuilt when the rows are the
     //                same).
     private void RefreshRip()
     {
@@ -1784,16 +1784,16 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
             .Select(n => new ProtocolNetworkRow(n.Prefix, n.IsEnabled))
             .ToList();
 
-        HasRipNetworks = rows.Count > 0;
+        HasProtocolNetworks = rows.Count > 0;
         RefreshRipNeighbors(router);   // step 25.4
 
         // The same rows as on the screen? (records compare by value) - then leave the list alone (no flicker)
-        if (rows.SequenceEqual(ProtocolNetworkRows))
+        if (rows.SequenceEqual(RipNetworkRows))
             return;
 
-        ProtocolNetworkRows.Clear();
+        RipNetworkRows.Clear();
         foreach (var row in rows)
-            ProtocolNetworkRows.Add(row);
+            RipNetworkRows.Add(row);
     }
 
     // Purpose:       Step 25.4 - reads the shown router's RIP neighbors again.
@@ -1979,7 +1979,7 @@ public sealed partial class DevicePropertiesViewModel : ViewModelBase
         RipError = result.IsSuccess ? null : result.ErrorMessage;
 
         // Empty the list first, so the boxes are always drawn again from the router's real state (also after a refusal)
-        ProtocolNetworkRows.Clear();
+        RipNetworkRows.Clear();
         RefreshRip();
         RefreshRoutingTable();   // turning RIP off removes learned lines at once
     }

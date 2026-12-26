@@ -29,7 +29,30 @@ public interface ISimulationService
     void Pause();
 
     // Raised after Start or Pause, so a Play / Pause button can show the right state
+    // (step 26: also when the simulation mode is turned on or off)
     event EventHandler? RunningChanged;
+
+    // ----- The simulation mode (step 26) - slow motion, one step at a time -----
+
+    // true = the simulation mode: the clock stands still, and the user moves it one tick at a time (Step).
+    // false = the normal (real-time) mode: the clock ticks by itself
+    bool IsSimulationMode { get; }
+
+    // Purpose:       Step 26 - turns the simulation mode on or off.
+    // Precondition:  receives enabled - true = on.
+    // Postcondition: returns nothing. On: the clock is paused, and from now every frame that is sent, received or dropped
+    //                is reported by EventRecorded. Off: the clock ticks by itself again, and nothing is reported.
+    //                RunningChanged was raised (when the mode really changed).
+    void SetSimulationMode(bool enabled);
+
+    // Purpose:       Step 26 - one step of the simulation mode: the clock moves exactly one tick.
+    // Precondition:  receives nothing. On the UI thread.
+    // Postcondition: returns nothing. In the simulation mode, every frame on a cable reached its other end and was
+    //                handled (EventRecorded tells what happened); in the real-time mode nothing happens.
+    void Step();
+
+    // Raised (always on the UI thread) in the simulation mode, once for every frame that was sent, received or dropped
+    event EventHandler<SimulationEventRecord>? EventRecorded;
 
     // Purpose:       Sends a test message from a device to everyone (broadcast), out of every port that is on and has a cable.
     // Precondition:  receives device - a device of the open network.

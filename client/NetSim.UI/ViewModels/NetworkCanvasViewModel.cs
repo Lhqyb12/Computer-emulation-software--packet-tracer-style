@@ -459,6 +459,7 @@ public sealed partial class NetworkCanvasViewModel : ViewModelBase
         _selectionState.SelectionChanged -= OnSelectionChanged;
         _connectionService.ConnectionsChanged -= OnConnectionsChanged;
         _deviceService.InterfacesChanged -= OnInterfacesChanged;   // step 11
+        StopAnimation();                                           // step 26: the envelopes' timer stops too
     }
 
     // ----- Reacting to changes. Each method below runs when one of the events above is raised -----

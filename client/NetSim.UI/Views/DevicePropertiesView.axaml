@@ -435,13 +435,13 @@
           <Border Classes="GroupContainer" IsVisible="{Binding IsRouter}">
             <StackPanel Spacing="{DynamicResource Space.SM}">
 
-              <TextBlock Text="Turn RIP on for these networks:" Classes="Caption" TextWrapping="Wrap" IsVisible="{Binding HasRipNetworks}" />
+              <TextBlock Text="Turn RIP on for these networks:" Classes="Caption" TextWrapping="Wrap" IsVisible="{Binding HasProtocolNetworks}" />
               <TextBlock Text="No network yet. Give a port an IP address first." Classes="Caption" TextWrapping="Wrap"
-                         IsVisible="{Binding !HasRipNetworks}" />
+                         IsVisible="{Binding !HasProtocolNetworks}" />
 
               <!-- One box per network of the router. Mode=OneWay = the box only SHOWS the state; a click calls the command,
                    and the command asks the router to change -->
-              <ItemsControl ItemsSource="{Binding ProtocolNetworkRows}">
+              <ItemsControl ItemsSource="{Binding RipNetworkRows}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate DataType="vm:ProtocolNetworkRow">
                     <CheckBox Content="{Binding Text}" IsChecked="{Binding IsEnabled, Mode=OneWay}"
@@ -495,9 +495,9 @@
           <Border Classes="GroupContainer" IsVisible="{Binding IsRouter}">
             <StackPanel Spacing="{DynamicResource Space.SM}">
 
-              <TextBlock Text="Turn OSPF on for these networks:" Classes="Caption" TextWrapping="Wrap" IsVisible="{Binding HasRipNetworks}" />
+              <TextBlock Text="Turn OSPF on for these networks:" Classes="Caption" TextWrapping="Wrap" IsVisible="{Binding HasProtocolNetworks}" />
               <TextBlock Text="No network yet. Give a port an IP address first." Classes="Caption" TextWrapping="Wrap"
-                         IsVisible="{Binding !HasRipNetworks}" />
+                         IsVisible="{Binding !HasProtocolNetworks}" />
 
               <!-- One box per network - like RIP's, with OSPF's command -->
               <ItemsControl ItemsSource="{Binding OspfNetworkRows}">
