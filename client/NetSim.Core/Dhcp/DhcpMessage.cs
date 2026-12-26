@@ -101,4 +101,36 @@ public sealed class DhcpMessage : UdpPayload
         DhcpMessageType.Ack => $"DHCP Ack {YourAddress} to {ClientMac}",
         _ => $"DHCP Nak to {ClientMac}",
     };
+
+    // Purpose:       Step 27 - the DHCP layer for the packet inspector.
+    // Precondition:  receives nothing.
+    // Postcondition: returns one layer: the type, the conversation number, the client, and only the addresses this
+    //                message carries (a Discover carries none; an Offer / Ack carries the address, mask, gateway...).
+    public override PacketLayer InspectLayer()
+    {
+        var fields = new List<PacketField>
+        {
+            new("Message type", Type.ToString()),
+            new("Transaction ID", $"{PacketInspector.Number(TransactionId)} (the answer carries the same number)"),
+            new("Client MAC", ClientMac.ToString()),
+        };
+
+        // "is { } x" = only when the message carries it - keep it in x
+        if (YourAddress is { } yourAddress)
+            fields.Add(new("Your address", yourAddress.ToString()));
+        if (RequestedAddress is { } requested)
+            fields.Add(new("Requested address", requested.ToString()));
+        if (ServerAddress is { } server)
+            fields.Add(new("Server address", server.ToString()));
+        if (SubnetMask is { } mask)
+            fields.Add(new("Subnet mask", mask.ToString()));
+        if (Gateway is { } gateway)
+            fields.Add(new("Default gateway", gateway.ToString()));
+        if (Dns is { } dns)
+            fields.Add(new("DNS server", dns.ToString()));
+        if (LeaseTime is { } lease)
+            fields.Add(new("Lease time", PacketInspector.Duration(lease)));
+
+        return new PacketLayer(7, "DHCP", fields);
+    }
 }

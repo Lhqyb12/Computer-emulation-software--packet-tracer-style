@@ -67,4 +67,18 @@ public sealed class Ipv4Packet : FramePayload
     // Precondition:  receives nothing.
     // Postcondition: returns e.g. "ICMP echo request (ping) seq=1, 192.168.1.10 -> 192.168.1.20".
     public override string Describe() => $"{Payload.Describe()}, {Source} -> {Destination}";
+
+    // Purpose:       Step 27 - the IP layer for the packet inspector, and then the layers of its content.
+    // Precondition:  receives nothing.
+    // Postcondition: returns the IPv4 layer first; the content (ICMP, UDP, TCP, OSPF) adds its own after it.
+    public override IReadOnlyList<PacketLayer> InspectLayers() =>
+    [
+        new PacketLayer(3, "IPv4", [
+            new("Source IP", Source.ToString()),
+            new("Destination IP", Destination.ToString()),
+            new("TTL", $"{PacketInspector.Number(Ttl)} (every router takes 1 off; at 0 the packet is thrown away)"),
+            new("Protocol", $"{PacketInspector.Number((byte)Payload.Protocol)} ({Payload.Protocol.ToString().ToUpperInvariant()})"),
+        ]),
+        .. Payload.InspectLayers(),   // ".." = and then every layer of the content (polymorphism - each kind writes its own)
+    ];
 }

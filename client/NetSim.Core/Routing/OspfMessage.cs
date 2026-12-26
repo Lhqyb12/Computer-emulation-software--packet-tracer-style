@@ -44,6 +44,17 @@ public sealed class OspfHello : OspfMessage
     public override string Describe() => Seen.Count == 0
         ? $"OSPF Hello from {RouterId}, hears nobody yet"
         : $"OSPF Hello from {RouterId}, hears {string.Join(", ", Seen)}";
+
+    // Purpose:       Step 27 - the OSPF Hello layer for the packet inspector.
+    // Precondition:  receives nothing.
+    // Postcondition: returns one layer: who says hello, and which neighbors it already hears.
+    public override IReadOnlyList<PacketLayer> InspectLayers() =>
+    [
+        new PacketLayer(3, "OSPF Hello", [
+            new("Router ID", RouterId.ToString()),
+            new("Neighbors it hears", Seen.Count == 0 ? "nobody yet" : string.Join(", ", Seen)),
+        ]),
+    ];
 }
 
 // Step 25.6: "Update" - carries map letters (LSAs) from router to router, until every router has the newest letter of
@@ -74,4 +85,16 @@ public sealed class OspfUpdate : OspfMessage
     // Postcondition: returns e.g. "OSPF Update from 10.0.12.1: the map letters of 10.0.12.1 (#3), 10.0.23.3 (#2)".
     public override string Describe() =>
         $"OSPF Update from {RouterId}: the map letters of {string.Join(", ", Lsas.Select(l => $"{l.RouterId} (#{l.Sequence})"))}";
+
+    // Purpose:       Step 27 - the OSPF Update layer for the packet inspector: one line per map letter (LSA) inside.
+    // Precondition:  receives nothing.
+    // Postcondition: returns one layer: who sends it, then each LSA in one line (writer, number, neighbors, networks).
+    public override IReadOnlyList<PacketLayer> InspectLayers()
+    {
+        var fields = new List<PacketField> { new("Router ID", RouterId.ToString()) };
+        foreach (var lsa in Lsas)
+            fields.Add(new("LSA (map letter)", lsa.Describe()));
+
+        return [new PacketLayer(3, "OSPF Link State Update", fields)];
+    }
 }

@@ -37,4 +37,16 @@ public sealed class UdpDatagram : IpPayload
     // Precondition:  receives nothing.
     // Postcondition: returns the content's line and the ports, e.g. "DHCP Discover from 00:AA:... (UDP 68 -> 67)".
     public override string Describe() => $"{Payload.Describe()} (UDP {SourcePort} -> {DestinationPort})";
+
+    // Purpose:       Step 27 - the UDP layer for the packet inspector, and then the program's message.
+    // Precondition:  receives nothing.
+    // Postcondition: returns the UDP layer (the two ports) and the layer of its content (DHCP, DNS, RIP).
+    public override IReadOnlyList<PacketLayer> InspectLayers() =>
+    [
+        new PacketLayer(4, "UDP", [
+            new("Source port", PacketInspector.PortName(SourcePort)),
+            new("Destination port", PacketInspector.PortName(DestinationPort)),
+        ]),
+        Payload.InspectLayer(),   // the content describes itself (polymorphism)
+    ];
 }

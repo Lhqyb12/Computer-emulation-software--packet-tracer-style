@@ -59,4 +59,22 @@ public sealed class ArpPacket : FramePayload
     public override string Describe() => Operation == ArpOperation.Request
         ? $"ARP: who has {TargetIp}? Tell {SenderIp}"
         : $"ARP: {SenderIp} is at {SenderMac}";
+
+    // Purpose:       Step 27 - the ARP layer for the packet inspector.
+    // Precondition:  receives nothing.
+    // Postcondition: returns one layer: question or answer, and the addresses of both sides.
+    public override IReadOnlyList<PacketLayer> InspectLayers() =>
+    [
+        new PacketLayer(2, "ARP", [
+            new("Operation", Operation == ArpOperation.Request
+                ? "1 (Request - who has this IP address?)"
+                : "2 (Reply - that IP address is mine)"),
+            new("Sender MAC", SenderMac.ToString()),
+            new("Sender IP", SenderIp.ToString()),
+            new("Target MAC", Operation == ArpOperation.Request
+                ? $"{TargetMac} (not known yet - that is the question)"
+                : TargetMac.ToString()),
+            new("Target IP", TargetIp.ToString()),
+        ]),
+    ];
 }

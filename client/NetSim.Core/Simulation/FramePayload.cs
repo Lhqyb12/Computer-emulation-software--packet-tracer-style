@@ -18,4 +18,11 @@ public abstract class FramePayload
     // Precondition:  receives nothing.
     // Postcondition: returns the line, e.g. "Test message from PC1". Each kind of content writes its own.
     public abstract string Describe();
+
+    // Purpose:       Step 27 - every layer of this content for the packet inspector, from the outside in.
+    // Precondition:  receives nothing.
+    // Postcondition: returns at least one layer. 🧩 "virtual" = a kind MAY write its own (ARP, IPv4 and the test message
+    //                all do); one that does not gets this plain layer with its one-line description.
+    public virtual IReadOnlyList<PacketLayer> InspectLayers() =>
+        [new PacketLayer(7, Protocol, [new PacketField("Content", Describe())])];
 }

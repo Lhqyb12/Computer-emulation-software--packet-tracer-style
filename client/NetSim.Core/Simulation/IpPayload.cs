@@ -17,4 +17,11 @@ public abstract class IpPayload
     // Precondition:  receives nothing.
     // Postcondition: returns e.g. "ICMP echo request (ping) seq=1".
     public abstract string Describe();
+
+    // Purpose:       Step 27 - every layer of this content for the packet inspector (the IP layer itself is written by
+    //                Ipv4Packet, which then asks its content for the rest).
+    // Precondition:  receives nothing.
+    // Postcondition: returns at least one layer. 🧩 "virtual" = ICMP, UDP, TCP and OSPF each write their own.
+    public virtual IReadOnlyList<PacketLayer> InspectLayers() =>
+        [new PacketLayer(4, ProtocolName, [new PacketField("Content", Describe())])];
 }

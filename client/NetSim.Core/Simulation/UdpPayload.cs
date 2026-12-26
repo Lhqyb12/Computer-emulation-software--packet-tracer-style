@@ -12,4 +12,10 @@ public abstract class UdpPayload
     // Precondition:  receives nothing.
     // Postcondition: returns e.g. "DHCP Discover from 00:AA:BB:CC:DD:EE".
     public abstract string Describe();
+
+    // Purpose:       Step 27 - the layer of this content for the packet inspector (the program's own message).
+    // Precondition:  receives nothing.
+    // Postcondition: returns the layer. "virtual" = DHCP, DNS and RIP each write their own.
+    public virtual PacketLayer InspectLayer() =>
+        new(7, ProtocolName, [new PacketField("Content", Describe())]);
 }

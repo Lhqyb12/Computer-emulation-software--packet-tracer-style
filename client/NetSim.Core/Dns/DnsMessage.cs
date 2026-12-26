@@ -67,4 +67,24 @@ public sealed class DnsMessage : UdpPayload
         !IsAnswer ? $"DNS query: {Name}?"
         : Address is { } address ? $"DNS answer: {Name} is {address}"
         : $"DNS answer: {Name} does not exist";
+
+    // Purpose:       Step 27 - the DNS layer for the packet inspector.
+    // Precondition:  receives nothing.
+    // Postcondition: returns one layer: question or answer, its number, the name, and (an answer) the address.
+    public override PacketLayer InspectLayer()
+    {
+        var fields = new List<PacketField>
+        {
+            new("Kind", IsAnswer ? "Answer" : "Query (a question)"),
+            new("Transaction ID", $"{PacketInspector.Number(TransactionId)} (the answer carries the same number)"),
+            new("Name", Name),
+        };
+
+        if (IsAnswer)
+            fields.Add(new("Address", Address is { } address ? address.ToString() : "none - the name does not exist"));
+        if (RememberFor is { } rememberFor)
+            fields.Add(new("Remember for", PacketInspector.Duration(rememberFor)));
+
+        return new PacketLayer(7, "DNS", fields);
+    }
 }

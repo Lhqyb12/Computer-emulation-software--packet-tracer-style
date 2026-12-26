@@ -4,6 +4,7 @@
              xmlns:views="using:NetSim.UI.Views"
              xmlns:controls="using:NetSim.UI.Controls"
              xmlns:canvas="using:NetSim.Application.Canvas"
+             xmlns:sim="using:NetSim.Core.Simulation"
              x:Class="NetSim.UI.Views.NetworkWorkspaceView"
              x:DataType="vm:NetworkWorkspaceViewModel">
 
@@ -209,6 +210,59 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
+
+          <!-- Step 27: the packet inspector - what is INSIDE the message of the selected line, layer by layer (Ethernet,
+               IP, TCP / UDP, the program's message). Stuck to the bottom of the panel; seen only while a line is selected.
+               DataContext = the selected line, so every Binding inside reads from that SimulationEventRow -->
+          <Border DockPanel.Dock="Bottom" Height="340" Margin="0,8,0,0" IsVisible="{Binding HasInspectedEvent}"
+                  BorderBrush="{DynamicResource Brush.Border.Default}" BorderThickness="0,1,0,0" Padding="0,8,0,0">
+            <DockPanel DataContext="{Binding SelectedEventRow}" x:DataType="vm:SimulationEventRow">
+
+              <!-- The title: where and when; the X closes the inspector (its command lives on the workspace, so the
+                   Binding goes up to the panel's own DataContext with $parent) -->
+              <DockPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+                <Button DockPanel.Dock="Right" Classes="Icon" ToolTip.Tip="Close the inspector"
+                        Command="{Binding $parent[UserControl].((vm:NetworkWorkspaceViewModel)DataContext).CloseInspectorCommand}">
+                  <PathIcon Data="{StaticResource Icon.Close}" Classes="SM" />
+                </Button>
+                <StackPanel>
+                  <TextBlock Classes="Subtitle" Text="Packet inspector" />
+                  <TextBlock Classes="Caption" Text="{Binding InspectorTitle}" TextWrapping="Wrap" />
+                </StackPanel>
+              </DockPanel>
+
+              <!-- A dropped frame: why, in red (hidden for a sent or received one) -->
+              <TextBlock DockPanel.Dock="Top" Classes="error" Text="{Binding DropReason}" TextWrapping="Wrap"
+                         IsVisible="{Binding IsDropped}" Margin="0,0,0,4" />
+
+              <!-- The layers, from the outside in. ScrollViewer = a scroll bar when they do not fit -->
+              <ScrollViewer>
+                <ItemsControl ItemsSource="{Binding Layers}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="sim:PacketLayer">
+                      <!-- One layer = one card: its heading, then "name: value" lines -->
+                      <Border Classes="Card" Margin="0,0,0,6" Padding="8,6">
+                        <StackPanel Spacing="2">
+                          <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+                          <ItemsControl ItemsSource="{Binding Fields}">
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate x:DataType="sim:PacketField">
+                                <!-- Two columns: the field's name, and its value (it may be selected and copied) -->
+                                <Grid ColumnDefinitions="140,*">
+                                  <TextBlock Grid.Column="0" Classes="Caption" Text="{Binding Name}" TextWrapping="Wrap" />
+                                  <SelectableTextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap" />
+                                </Grid>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                        </StackPanel>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </DockPanel>
+          </Border>
 
           <!-- The column headings - the same widths as the lines below -->
           <Grid DockPanel.Dock="Top" ColumnDefinitions="44,74,66,50,*" Margin="8,0,8,4">

@@ -2,7 +2,7 @@ using System;                    // TimeSpan
 using NetSim.Core.Common;        // EntityId
 using NetSim.Core.Devices;       // NetworkDevice
 using NetSim.Core.Networking;    // NetworkInterface
-using NetSim.Core.Simulation;    // PacketKind
+using NetSim.Core.Simulation;    // PacketKind, EthernetFrame
 
 namespace NetSim.Application.Services;   // the "address" of this file: the Services part of the Application layer
 
@@ -24,5 +24,6 @@ public sealed record SimulationEventRecord(
     NetworkInterface Port,      // the port: out of it (sent), into it (received / dropped)
     EntityId? ConnectionId,     // sent: the cable the frame is on now (for the moving envelope); null for the others
     PacketKind Kind,            // ARP, ICMP, TCP... (the filter boxes and the envelope's color)
+    EthernetFrame Frame,        // step 27: the frame itself - the packet inspector opens it layer by layer
     string Summary,             // what the message is, in one line, e.g. "TCP SYN seq=4100 (50000 -> 80)"
     string? Reason);            // dropped: why; null for the others

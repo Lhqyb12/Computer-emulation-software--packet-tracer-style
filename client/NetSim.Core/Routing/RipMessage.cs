@@ -46,4 +46,21 @@ public sealed class RipMessage : UdpPayload
             ? $"RIP update: {shown} and {Rows.Count - 3} more"
             : $"RIP update: {shown}";
     }
+
+    // Purpose:       Step 27 - the RIP layer for the packet inspector: one line per network the router tells about.
+    // Precondition:  receives nothing.
+    // Postcondition: returns one layer: the version, then "network = metric" lines (16 = unreachable).
+    public override PacketLayer InspectLayer()
+    {
+        var fields = new List<PacketField> { new("Version", "2") };
+        foreach (var row in Rows)
+        {
+            // 16 = "infinity" in RIP: the network cannot be reached (step 25.3)
+            fields.Add(new(row.Prefix.ToString(), row.Metric >= 16
+                ? "metric 16 (unreachable)"
+                : $"metric {PacketInspector.Number(row.Metric)} (routers on the way)"));
+        }
+
+        return new PacketLayer(7, "RIP", fields);
+    }
 }

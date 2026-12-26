@@ -26,4 +26,10 @@ public sealed class TestPayload : FramePayload
     public override EtherType EtherType => EtherType.Test;
     public override string Protocol => "TEST";
     public override string Describe() => $"Test message from {SenderName}";
+
+    // Purpose:       Step 27 - the layer of the test message for the packet inspector.
+    // Precondition:  receives nothing.
+    // Postcondition: returns one layer with the sender's name.
+    public override IReadOnlyList<PacketLayer> InspectLayers() =>
+        [new PacketLayer(7, "Test message", [new("Sent by", SenderName)])];
 }

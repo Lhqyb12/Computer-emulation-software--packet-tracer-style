@@ -99,4 +99,27 @@ public sealed class TcpSegment : IpPayload
         text.Append($" ({SourcePort} -> {DestinationPort})");
         return text.ToString();
     }
+
+    // Purpose:       Step 27 - the TCP layer for the packet inspector, and the HTTP layer when it carries data.
+    // Precondition:  receives nothing.
+    // Postcondition: returns the TCP layer (ports, numbers, flags); plus an HTTP layer with the text when there is data.
+    public override IReadOnlyList<PacketLayer> InspectLayers()
+    {
+        var tcp = new PacketLayer(4, "TCP", [
+            new("Source port", PacketInspector.PortName(SourcePort)),
+            new("Destination port", PacketInspector.PortName(DestinationPort)),
+            new("Sequence number", $"{PacketInspector.Number(SequenceNumber)} (the number of my first character here)"),
+            new("Acknowledgment number", IsAck
+                ? $"{PacketInspector.Number(AcknowledgmentNumber)} (the next number I expect from you)"
+                : "0 (no ACK yet)"),
+            new("Flags", PacketInspector.FlagNames(Flags)),
+            new("Data length", $"{PacketInspector.Number(Data.Length)} characters"),
+        ]);
+
+        // No data = only opening, acknowledging or closing - no HTTP layer
+        if (Data.Length == 0)
+            return [tcp];
+
+        return [tcp, new PacketLayer(7, "HTTP", [new("Data", Data)])];
+    }
 }

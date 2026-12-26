@@ -598,7 +598,7 @@ public sealed class SimulationService : ISimulationService, IDisposable
         var cable = type == SimulationEventType.Sent ? e.Port.Connection?.Id : null;
 
         EventRecorded.Invoke(this, new SimulationEventRecord(
-            _engine.SimulationTime, type, e.Device, e.Port, cable, PacketKinds.Of(e.Frame), e.Frame.Payload.Describe(), e.Reason));
+            _engine.SimulationTime, type, e.Device, e.Port, cable, PacketKinds.Of(e.Frame), e.Frame, e.Frame.Payload.Describe(), e.Reason));
     }
 
     // Purpose:       Another project was opened (or the open one closed) - the frames on the cables, and the pings, belong

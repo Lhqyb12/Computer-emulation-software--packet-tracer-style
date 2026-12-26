@@ -43,9 +43,14 @@ public partial class NetworkWorkspaceViewModel
     [ObservableProperty]
     private bool _isAutoStepping;
 
-    // The line selected in the table - its device is selected on the canvas
+    // The line selected in the table - its device is selected on the canvas, and (step 27) the packet inspector opens it.
+    // [NotifyPropertyChangedFor] = when it changes, the screen is also told that HasInspectedEvent changed
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasInspectedEvent))]
     private SimulationEventRow? _selectedEventRow;
+
+    // Step 27: is a line open in the packet inspector? (the inspector is seen only then)
+    public bool HasInspectedEvent => SelectedEventRow is not null;
 
     // How many ticks were stepped since the mode was turned on - shown next to the Step button
     [ObservableProperty]
@@ -233,4 +238,10 @@ public partial class NetworkWorkspaceViewModel
         if (value is not null)
             Canvas.SelectDevice(value.Record.Device.Id);
     }
+
+    // Purpose:       Step 27 - the X button of the packet inspector: closes it.
+    // Precondition:  receives nothing.
+    // Postcondition: returns nothing - no line is selected, so the inspector is hidden (the device stays selected).
+    [RelayCommand]
+    private void CloseInspector() => SelectedEventRow = null;
 }

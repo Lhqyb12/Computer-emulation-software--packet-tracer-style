@@ -54,4 +54,18 @@ public sealed class IcmpErrorMessage : IpPayload
     public override string Describe() => Type == IcmpType.TimeExceeded
         ? $"ICMP TTL expired in transit (about {OriginalPacket.Destination})"
         : $"ICMP destination net unreachable (about {OriginalPacket.Destination})";
+
+    // Purpose:       Step 27 - the ICMP layer of an error message for the packet inspector.
+    // Precondition:  receives nothing.
+    // Postcondition: returns one layer: what went wrong, and which packet it is about.
+    public override IReadOnlyList<PacketLayer> InspectLayers() =>
+    [
+        new PacketLayer(3, "ICMP", [
+            new("Type", Type == IcmpType.TimeExceeded
+                ? "11 (Time Exceeded - the TTL ran out on the way)"
+                : "3 (Destination Unreachable - no route to that network)"),
+            new("Code", PacketInspector.Number(Code)),
+            new("About the packet", $"{OriginalPacket.Source} -> {OriginalPacket.Destination} ({OriginalPacket.Payload.ProtocolName})"),
+        ]),
+    ];
 }

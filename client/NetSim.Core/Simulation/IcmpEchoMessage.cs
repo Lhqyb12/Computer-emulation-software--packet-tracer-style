@@ -56,4 +56,16 @@ public sealed class IcmpEchoMessage : IpPayload
     public override string Describe() => IsRequest
         ? $"ICMP echo request (ping) seq={SequenceNumber}"
         : $"ICMP echo reply seq={SequenceNumber}";
+
+    // Purpose:       Step 27 - the ICMP layer of a ping for the packet inspector.
+    // Precondition:  receives nothing.
+    // Postcondition: returns one layer: the type (question / answer) and its two numbers.
+    public override IReadOnlyList<PacketLayer> InspectLayers() =>
+    [
+        new PacketLayer(3, "ICMP", [
+            new("Type", IsRequest ? "8 (Echo Request - are you there?)" : "0 (Echo Reply - yes, I am here)"),
+            new("Identifier", $"{PacketInspector.Number(Identifier)} (which ping it belongs to)"),
+            new("Sequence number", $"{PacketInspector.Number(SequenceNumber)} (which attempt)"),
+        ]),
+    ];
 }
