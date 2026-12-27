@@ -18,8 +18,8 @@ namespace NetSim.UI.ViewModels;   // the "address" of this file: the ViewModels 
 // Application layer (the states, the two mouse controllers and the services - the rules).
 //   Step 3: placing a device.   Step 4: selecting, moving, deleting.
 //   Step 5: zoom, scroll, grid and the toolbar.   Step 6: the Connect tool.   Step 7: cable kinds and the port list.
-// Changes from the reference project: placing is one call to DeviceService.AddDevice; Delete removes selected devices
-// too (the reference removed only cables); the Connect tool works device-to-device.
+// Placing is one call to DeviceService.AddDevice; Delete removes selected devices
+// too (not only cables); the Connect tool works device-to-device.
 // "sealed" = no other class can inherit from it.
 // "partial" = CommunityToolkit writes a second half of this class while building (the commands for [RelayCommand]).
 // ": ViewModelBase" = it inherits ErrorMessage, IsBusy and the ability to tell the screen "this property changed"

@@ -20,11 +20,10 @@ namespace NetSim.UI.ViewModels;   // the "address" of this file: the ViewModels 
 
 // The Device Properties panel (step 9): opens on the right side when the user double-clicks a device, and shows that
 // device - its name (which can be changed here), its kind, and the list of its ports.
-// Taken from the reference project's DevicePropertiesViewModel (about 1,600 lines there - with power, VLANs, routing, DNS
-// and more from later steps). Here: only what steps 9-10 need. Two changes:
-//   1. There it showed whatever device was SELECTED; here it opens on a DOUBLE-CLICK (like Packet Tracer) and has a Close button.
-//   2. Renaming goes only through DeviceService.RenameDevice - the reference also renamed the canvas item and marked the
-//      project unsaved by itself, which DeviceService already does (step 2).
+// Two things to know:
+//   1. It opens on a DOUBLE-CLICK, not whenever a device is SELECTED (like Packet Tracer) and has a Close button.
+//   2. Renaming goes only through DeviceService.RenameDevice, which also renames the canvas item and marks the
+//      project unsaved (step 2).
 // "sealed" = nothing inherits from it; "partial" = CommunityToolkit writes a second half (properties and commands)
 public sealed partial class DevicePropertiesViewModel : ViewModelBase
 {

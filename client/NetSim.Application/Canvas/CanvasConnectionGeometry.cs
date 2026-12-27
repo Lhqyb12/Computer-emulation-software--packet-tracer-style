@@ -7,7 +7,7 @@ namespace NetSim.Application.Canvas;   // the "address" of this file: the Canvas
 
 // Where the cables are on the canvas (steps 6-8): builds a drawable line for every cable of the network - with a
 // status light just outside each device (step 8) - and finds the cable under the mouse (step 4).
-// New - in the reference project this lived inside the screen's view model; here it is in the Application layer,
+// It is in the Application layer (not inside the screen's view model),
 // so the mouse logic (CanvasInteractionController) can use it too.
 // "static class" = no objects; call it straight through the class: CanvasConnectionGeometry.Build(...)
 public static class CanvasConnectionGeometry

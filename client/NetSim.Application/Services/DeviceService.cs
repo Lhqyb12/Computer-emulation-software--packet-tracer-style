@@ -17,9 +17,9 @@ using NetSim.Core.Topology;          // brings in Network - all the devices and 
 namespace NetSim.Application.Services;   // the "address" of this file: the Services part of the Application layer
 
 // The class that does the work of IDeviceService.
-// Changes from the reference project:
-//   - Adding a device also puts it on the canvas in the same call (there the screen had to do the two
-//     steps by itself, and could forget one).
+// Worth knowing:
+//   - Adding a device also puts it on the canvas in the same call (so the screen doesn't have to do the
+//     two steps by itself, and can't forget one).
 //   - Moving goes through here too, so a move also marks the project "unsaved".
 //   - An empty or taken name comes back as a failure answer instead of an exception.
 //   - The default name takes the lowest FREE number ("Router0", "Router1"...), so deleting a device

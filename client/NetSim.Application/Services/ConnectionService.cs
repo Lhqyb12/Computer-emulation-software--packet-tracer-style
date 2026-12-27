@@ -10,10 +10,10 @@ using NetSim.Core.Networking;          // brings in NetworkInterface, Connection
 namespace NetSim.Application.Services;   // the "address" of this file: the Services part of the Application layer
 
 // The class that does the work of IConnectionService.
-// Changes from the reference project:
+// Worth knowing:
 //   - A broken cable rule comes back as a failure answer instead of an exception, so the cable tool
 //     (step 6) can just show the message.
-//   - GetConnectionsOf() was added: "what is connected to this device".
+//   - GetConnectionsOf() answers "what is connected to this device".
 // "sealed" = no other class can inherit from it; ": IConnectionService" = it does everything the interface lists
 public sealed class ConnectionService : IConnectionService
 {

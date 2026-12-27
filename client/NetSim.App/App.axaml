@@ -28,7 +28,7 @@
 
        <!-- Turn a ViewModel object into its matching View. Two locators coexist because the
          login/register screens (NetSim.App.ViewModels.ViewModelBase) and the simulator
-         workspace ported from NetworkSimulator (NetSim.UI.Common.ViewModelBase) are separate
+         workspace (NetSim.UI.Common.ViewModelBase) are separate
          base types - see ViewLocator.cs and NetSim.UI/Views/ViewLocator.cs. -->
     <Application.DataTemplates>
         <!-- The locator for the login/register screens -->

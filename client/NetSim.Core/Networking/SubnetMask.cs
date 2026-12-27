@@ -9,7 +9,6 @@ namespace NetSim.Core.Networking;   // the "address" of this file: the Networkin
 //   255.255.255.0  ->  11111111 11111111 11111111 00000000  = 24 ones = "/24" (its prefix length)
 // Rule: in a mask all the 1s come FIRST and all the 0s after them ("contiguous"); 255.0.255.0 is NOT a mask.
 // Later (step 20) the mask tells whether two addresses are in the same network: send straight, or through the gateway.
-// Taken from the reference project's SubnetMask, cut to what steps 10-11 need.
 // "readonly record struct" = a small value that never changes, compared by its value (like IPv4Address)
 public readonly record struct SubnetMask
 {

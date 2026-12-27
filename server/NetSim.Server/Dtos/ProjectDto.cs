@@ -2,7 +2,7 @@ namespace NetSim.Server.Dtos;   // the namespace = the "address" of the classes 
 
 // One project as it travels over the socket, in both directions: the server sends a list of these for
 // "get-projects", and the client sends one as the data of "save-project".
-// Same fields as ProjectDto in the NetworkSimulator project. Deliberately without OwnerUserId (unlike
+// Deliberately without OwnerUserId (unlike
 // ProjectRecord): who owns a project is decided by the server from the token, so the client never needs
 // to see that number - and it can't try to set it either, because the field simply isn't here
 public class ProjectDto

@@ -4,8 +4,7 @@ using NetSim.Application.State;    // brings in IApplicationState - it tells us 
 namespace NetSim.Application.Canvas;   // the "address" of this file: the Canvas part of the Application layer
 
 // The class that does the work of ICanvasState.
-// Change from the reference project: there it went back to its defaults when the PROJECT changed;
-// here it follows the NETWORK (like CanvasItemsState in step 2), so "Save As" keeps the view too.
+// It goes back to its defaults when the NETWORK changes, not the project (like CanvasItemsState in step 2), so "Save As" keeps the view too.
 // "sealed" = no other class can inherit from it; ": ICanvasState" = it does everything the interface lists
 public sealed class CanvasState : ICanvasState
 {

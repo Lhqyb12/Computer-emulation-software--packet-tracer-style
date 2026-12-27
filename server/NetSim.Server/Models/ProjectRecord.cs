@@ -2,8 +2,8 @@ namespace NetSim.Server.Models;   // the namespace = the "address" of the classe
 
 // One saved simulator project, as a row in the Projects table in Postgres (EF Core maps it by convention:
 // class "ProjectRecord" + DbSet "Projects" in AppDbContext -> table "Projects").
-// Based on ProjectRecord from the NetworkSimulator project, with one addition: OwnerUserId. There, any
-// signed-in user could see and delete every project; here every project belongs to exactly one user,
+// OwnerUserId says whose it is. Without it, any
+// signed-in user could see and delete every project; with it, every project belongs to exactly one user,
 // and the server only ever lets that user read, change or delete it
 public class ProjectRecord
 {

@@ -27,8 +27,8 @@ public sealed class CanvasItemsState : ICanvasItemsState
         // "+=" = start LISTENING to the event: from now on, every time a different network is opened (or the network
         // is closed), the small function on the right runs. "(_, _)" = the event gives two values (who raised it,
         // and extra details) - "_" means we don't need them. "=> Clear()" = what runs: empty the canvas.
-        // Change from the reference project: there the canvas emptied itself when the PROJECT changed. Here it follows
-        // the NETWORK, because the positions belong to the network's devices - so "Save As" (same network, new
+        // The canvas follows the NETWORK (not the project),
+        // because the positions belong to the network's devices - so "Save As" (same network, new
         // project) keeps the drawing, and a new or closed network clears it
         applicationState.CurrentNetworkChanged += (_, _) => Clear();
     }

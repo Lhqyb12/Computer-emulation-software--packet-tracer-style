@@ -5,8 +5,6 @@ namespace NetSim.UI.ViewModels;   // the "address" of this file: the ViewModels 
 
 // One line in the Device Properties panel's port list (step 9): everything the screen shows about ONE port of the
 // device, already turned into text.
-// Taken from the reference project (there it sat at the bottom of DevicePropertiesViewModel.cs, and also showed VLANs,
-// IPv6 and ARP - later steps). Here it lives in its own file and holds only what step 9 needs.
 // It is a "snapshot": it copies the port's details when it is built. When a port changes, the panel builds new lines.
 // "sealed" = no other class can inherit from it
 public sealed class DeviceInterfaceItem

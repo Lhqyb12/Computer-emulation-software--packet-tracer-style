@@ -67,7 +67,7 @@ public class AppDbContext : DbContext
             .IsUnique();
 
         
-        // The Projects table. Based on ConfigureProjects in the NetworkSimulator project, plus the owner
+        // The Projects table, with the owner of each project
         modelBuilder.Entity<ProjectRecord>(entity =>
         {
             // The client creates the Guid (EntityId.New()) - the database must store it as is, not make its own

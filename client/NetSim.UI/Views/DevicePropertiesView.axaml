@@ -1,7 +1,7 @@
 <!-- The Device Properties panel (step 9): opens on a double-click on a device - since step 22.3 inside a floating window
      (DeviceWindowView) above the canvas, until then stuck to the right of the Network screen.
      Its DataContext is DevicePropertiesViewModel - every {Binding X} below reads / writes X in that view model.
-     Taken from the reference project's DevicePropertiesView, cut down to steps 9-10 and given a title row with a close (X) button.
+     It has a title row with a close (X) button.
      xmlns = the "address books" this file uses: the first is Avalonia's own controls, "x" is XAML's own words,
      "vm" is our ViewModels folder. x:Class = the C# class this file belongs to (the code half, DevicePropertiesView.axaml.cs).
      x:DataType = the view model type, so the bindings are checked while building (a typo in a name fails the build) -->

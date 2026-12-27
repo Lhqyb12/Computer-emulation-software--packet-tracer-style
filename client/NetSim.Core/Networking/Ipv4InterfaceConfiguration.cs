@@ -5,8 +5,8 @@ namespace NetSim.Core.Networking;   // the "address" of this file: the Networkin
 // The IPv4 settings of one port (step 10): its address AND its subnet mask, kept together - one without the other means
 // nothing (the address says "who am I", the mask says "which network am I in"). Written short as "192.168.1.10/24".
 // It can only be built through Create, which refuses addresses a port must not have, so a port can never hold a bad one.
-// Taken from the reference project's Ipv4InterfaceConfiguration. Changes:
-//   - one address per port (the reference allowed several, "primary" and "secondary") - enough for everything we build;
+// Its rules:
+//   - one address per port - enough for everything we build;
 //   - three more rules (marked "new"): no loopback (127.x.x.x), and - for masks up to /30 - not the network's own address
 //     and not its broadcast address. Packet Tracer refuses those too, and they are classic exam questions.
 // "sealed" = no other class can inherit from it

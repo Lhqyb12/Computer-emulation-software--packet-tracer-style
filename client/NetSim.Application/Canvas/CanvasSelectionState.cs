@@ -6,7 +6,7 @@ using NetSim.Core.Common;          // brings in EntityId - the unique id of a de
 namespace NetSim.Application.Canvas;   // the "address" of this file: the Canvas part of the Application layer
 
 // The class that does the work of ICanvasSelectionState.
-// Change from the reference project: it empties itself when the NETWORK changes (not the project) -
+// It empties itself when the NETWORK changes (not the project) -
 // the same rule as CanvasItemsState and CanvasState.
 // "sealed" = no other class can inherit from it; ": ICanvasSelectionState" = it does everything the interface lists
 public sealed class CanvasSelectionState : ICanvasSelectionState

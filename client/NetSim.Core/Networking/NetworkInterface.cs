@@ -137,7 +137,7 @@ public sealed class NetworkInterface
 
     // The default gateway: the router this device sends everything NOT in its own network to, or null when none is set.
     // Without one, the device can only talk to devices in its own network. Kept on the port, like the network adapter's
-    // settings on a real computer (address, mask, gateway). Taken from the reference project
+    // settings on a real computer (address, mask, gateway)
     public IPv4Address? IPv4DefaultGateway { get; private set; }
 
     // Purpose:       Gives the port its IPv4 address and mask (replacing any it had).
@@ -156,7 +156,7 @@ public sealed class NetworkInterface
     // Precondition:  receives nothing.
     // Postcondition: returns nothing - the port has no address and no gateway.
     // Why the gateway too: a gateway must be in the port's own network - with no address there is no network, so a
-    // leftover gateway would make no sense (the reference project does the same)
+    // leftover gateway would make no sense
     public void ClearIPv4Configuration()
     {
         IPv4Configuration = null;   // no address and no mask

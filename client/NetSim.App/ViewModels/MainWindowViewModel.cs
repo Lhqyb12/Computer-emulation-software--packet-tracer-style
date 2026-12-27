@@ -2,7 +2,7 @@ using System;                                      // IServiceProvider
 using CommunityToolkit.Mvvm.Input;               // RelayCommand / IRelayCommand - a ready-made "invoke this method" command, bindable from XAML
 using Microsoft.Extensions.DependencyInjection;    // GetRequiredService<T>() - ask the DI container to build/hand us an instance of T
 using NetSim.Application.State;                    // ICurrentUser - who is signed in, for the workspace services
-using NetSim.UI.ViewModels;                        // ShellViewModel - the signed-in simulator workspace, ported from NetSim.UI
+using NetSim.UI.ViewModels;                        // ShellViewModel - the signed-in simulator workspace
 using NetSim.App.Services;                         // NetworkAutosaveService (step 15), AuthApiClient.SessionEnded (step 16.6)
 using Avalonia.Threading;                          // Dispatcher - runs code on the UI thread (step 16.6)
 using NetSim.Application.Services;                 // ISimulationService - the simulation clock is started here (step 17)

@@ -7,8 +7,7 @@ namespace NetSim.Application.Canvas;   // the "address" of this file: the Canvas
 // One device as it sits on the canvas: WHERE it is, how big it is, and what text is under it.
 // The device itself (its ports, its cables) lives in Core's Network; this class only holds the drawing details.
 // The two are joined by the id: CanvasItem.Id is exactly the device's own Id.
-// Change from the reference project: there an item could also be "a plain box with no device";
-// here every item IS a device, so DeviceType is always filled.
+// Every item IS a device (there is no "plain box with no device"), so DeviceType is always filled.
 // "sealed" = no other class can inherit from (extend) this one.
 // It is a "class" (not a struct) because an item CHANGES (it moves, it is renamed) and everyone must see the same item
 public sealed class CanvasItem

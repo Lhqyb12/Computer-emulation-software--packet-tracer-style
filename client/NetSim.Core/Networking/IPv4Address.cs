@@ -8,7 +8,6 @@ namespace NetSim.Core.Networking;   // the "address" of this file: the Networkin
 //   192.168.1.10  ->  11000000 10101000 00000001 00001010  (= 3232235786)
 // Kept as a number (not text) because later steps CALCULATE with addresses - e.g. "are these two in the same network?"
 // is done with the subnet mask on the numbers (part 10.2).
-// Taken from the reference project's IPv4Address, cut to what steps 10-11 need (no byte arrays, sorting or categories yet).
 // "readonly record struct" = a small value that never changes after it is built, and two addresses with the same
 // number count as EQUAL (compared by value) - exactly like CanvasPoint (step 2)
 public readonly record struct IPv4Address

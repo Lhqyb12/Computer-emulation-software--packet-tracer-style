@@ -6,8 +6,7 @@ using NetSim.Server.Models;           // ProjectRecord
 namespace NetSim.Server.Services;   // the namespace = the "address" of the classes in this file; other files reach them with "using"
 
 // Stores the users' simulator projects in the Projects table, safely.
-// The database part is based on PostgresProjectRepository / ProjectMapper from the NetworkSimulator project,
-// and the name check on ProjectsController.ValidateName there. What is added here is ownership: every method
+// The most important rule here is ownership: every method
 // gets the caller's user id (ownerId), which MessageRouter reads from the verified token - never from the
 // message's data - and a user can only ever see, change or delete their own projects
 public class ProjectStoreService

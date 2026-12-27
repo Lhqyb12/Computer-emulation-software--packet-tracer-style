@@ -17,7 +17,7 @@ namespace NetSim.Application.Canvas;   // the "address" of this file: the Canvas
 //   - Drag on empty canvas     -> draw a rectangle; everything it touches gets selected.
 //   - Wheel                    -> zoom around the mouse.
 //   - Middle button, Space+drag, or the Pan tool -> scroll the canvas.
-// Changes from the reference project: devices are moved through DeviceService.MoveDevice (so a move marks the
+// Devices are moved through DeviceService.MoveDevice (so a move marks the
 // project "unsaved" - step 2's rule), and cables are found with CanvasConnectionGeometry.
 // "sealed" = no other class can inherit from it
 public sealed class CanvasInteractionController
