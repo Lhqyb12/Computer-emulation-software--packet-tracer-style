@@ -11,7 +11,7 @@ namespace NetSim.App;   // the namespace = the "address" of the classes in this 
 
 // The client application itself. Avalonia creates one object of this class when the program starts.
 // "partial" = the other half of this class is generated from App.axaml at build time
-public partial class App : Avalonia.Application
+public partial class App : Avalonia.Application 
 {
     // Purpose: Loads the application's styles and resources from App.axaml.
     // Input:   nothing.
